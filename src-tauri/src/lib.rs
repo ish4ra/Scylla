@@ -1,5 +1,6 @@
 use scylla_core::{
     agent_tools::{self, FileDiffPreview, SearchMatch, ShellRunResult, WorkspaceEntry},
+    audio::{self, AudioTranscriptionRequest, AudioTranscriptionResult, LocalTtsRequest, LocalTtsResult},
     downloads::{self, DownloadResult, LocalModelFile},
     eligibility::{self, EligibilityResult, ModelSpec},
     engine::{self, DetectedRuntime, InferenceRequest, InferenceResponse, StreamCancelRegistry},
@@ -9,6 +10,11 @@ use scylla_core::{
         self, MediaGenerationRequest, MediaGenerationResult, SidecarKind, SidecarManager,
         SidecarStatus,
     },
+    storage::{
+        ConversationSearchHit, ConversationStore, ExportFormat, ExportedThread, SessionSnapshot,
+        StoredThread,
+    },
+    updater::{self, UpdateChannel, UpdateCheckResult, UpdaterConfigInfo},
 };
 use tauri::{Emitter, Manager, RunEvent, State};
 
@@ -88,6 +94,19 @@ async fn start_comfyui(
 }
 
 #[tauri::command]
+async fn start_whisper_server(
+    sidecars: State<'_, SidecarManager>,
+    model_ref: Option<String>,
+    port: Option<u16>,
+    hw: Option<HardwareProfile>,
+) -> Result<SidecarStatus, String> {
+    let profile = hw.unwrap_or_else(hardware::scan_hardware);
+    sidecars
+        .start_whisper_server(model_ref.as_deref(), &profile, port)
+        .await
+}
+
+#[tauri::command]
 async fn stop_sidecar(
     sidecars: State<'_, SidecarManager>,
     kind: SidecarKind,
@@ -103,6 +122,18 @@ async fn run_comfyui_media(
 }
 
 #[tauri::command]
+async fn transcribe_local_audio(
+    request: AudioTranscriptionRequest,
+) -> Result<AudioTranscriptionResult, String> {
+    audio::transcribe_audio(request).await
+}
+
+#[tauri::command]
+async fn synthesize_local_tts(request: LocalTtsRequest) -> Result<LocalTtsResult, String> {
+    audio::synthesize_local_tts(request).await
+}
+
+#[tauri::command]
 async fn run_chat_completion(request: InferenceRequest) -> Result<InferenceResponse, String> {
     engine::run_chat_completion(request).await
 }
@@ -113,13 +144,15 @@ async fn run_chat_completion_stream(
     cancels: State<'_, StreamCancelRegistry>,
     request: InferenceRequest,
 ) -> Result<InferenceResponse, String> {
-    let req_id = request
-        .request_id
-        .clone()
-        .unwrap_or_else(|| format!("req-{}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)));
+    let req_id = request.request_id.clone().unwrap_or_else(|| {
+        format!(
+            "req-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0)
+        )
+    });
 
     let mut req = request;
     req.request_id = Some(req_id.clone());
@@ -171,6 +204,77 @@ async fn download_hf_model(
     .await
 }
 
+// ── Persistent SQLite Conversation Storage (~/.scylla/scylla.db) ────────────
+
+#[tauri::command]
+fn load_session_state(store: State<'_, ConversationStore>) -> Result<SessionSnapshot, String> {
+    store.load_session_snapshot()
+}
+
+#[tauri::command]
+fn save_thread(store: State<'_, ConversationStore>, thread: StoredThread) -> Result<(), String> {
+    store.save_thread(&thread)
+}
+
+#[tauri::command]
+fn delete_thread(store: State<'_, ConversationStore>, thread_id: String) -> Result<bool, String> {
+    store.delete_thread(&thread_id)
+}
+
+#[tauri::command]
+fn search_conversations(
+    store: State<'_, ConversationStore>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<ConversationSearchHit>, String> {
+    store.search_conversations(&query, limit.unwrap_or(25))
+}
+
+#[tauri::command]
+fn export_thread(
+    store: State<'_, ConversationStore>,
+    thread_id: String,
+    format: ExportFormat,
+) -> Result<ExportedThread, String> {
+    store.export_thread(&thread_id, format)
+}
+
+#[tauri::command]
+fn set_app_setting(
+    store: State<'_, ConversationStore>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    store.set_setting(&key, &value)
+}
+
+// ── Safe Channel-Aware Tauri v2 Updater ─────────────────────────────────────
+
+#[tauri::command]
+fn get_updater_config(store: State<'_, ConversationStore>) -> Result<UpdaterConfigInfo, String> {
+    let ch = store
+        .get_setting("update_channel")?
+        .map(|s| UpdateChannel::from_str_lossy(&s))
+        .unwrap_or(UpdateChannel::Beta);
+    Ok(updater::get_updater_config_info(ch))
+}
+
+#[tauri::command]
+fn set_update_channel(
+    store: State<'_, ConversationStore>,
+    channel: UpdateChannel,
+) -> Result<UpdaterConfigInfo, String> {
+    store.set_setting("update_channel", channel.as_str())?;
+    Ok(updater::get_updater_config_info(channel))
+}
+
+#[tauri::command]
+async fn check_app_updates(channel: UpdateChannel) -> Result<UpdateCheckResult, String> {
+    updater::check_for_updates(channel).await
+}
+
+// ── Workspace Agent Tools ───────────────────────────────────────────────────
+
 #[tauri::command]
 fn list_workspace_files(workspace_root: String) -> Result<Vec<WorkspaceEntry>, String> {
     agent_tools::list_workspace_files(&workspace_root, 500)
@@ -220,6 +324,8 @@ fn get_builtin_agent_tools() -> Vec<serde_json::Value> {
     agent_tools::built_in_agent_tools()
 }
 
+// ── MCP Client ──────────────────────────────────────────────────────────────
+
 #[tauri::command]
 fn list_mcp_servers() -> Result<Vec<McpServerConfig>, String> {
     mcp::load_mcp_servers()
@@ -251,9 +357,14 @@ async fn call_mcp_tool(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let conversation_store = ConversationStore::open_default()
+        .or_else(|_| ConversationStore::open_in_memory())
+        .expect("failed initializing Scylla SQLite conversation store");
+
     let app = tauri::Builder::default()
         .manage(SidecarManager::new())
         .manage(StreamCancelRegistry::new())
+        .manage(conversation_store)
         .invoke_handler(tauri::generate_handler![
             scan_hardware,
             evaluate_model_eligibility,
@@ -263,14 +374,26 @@ pub fn run() {
             start_llama_server,
             start_mlx_server,
             start_comfyui,
+            start_whisper_server,
             stop_sidecar,
             run_comfyui_media,
+            transcribe_local_audio,
+            synthesize_local_tts,
             run_chat_completion,
             run_chat_completion_stream,
             cancel_chat_stream,
             list_installed_models,
             delete_installed_model,
             download_hf_model,
+            load_session_state,
+            save_thread,
+            delete_thread,
+            search_conversations,
+            export_thread,
+            set_app_setting,
+            get_updater_config,
+            set_update_channel,
+            check_app_updates,
             list_workspace_files,
             search_workspace_files,
             read_workspace_file,

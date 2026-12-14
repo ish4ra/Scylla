@@ -62,7 +62,18 @@ jobs:
         run: cargo test -p scylla-core --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri v2 Desktop Installers
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SCYLLA_UPDATER_PUBKEY: ${{ vars.SCYLLA_UPDATER_PUBKEY }}
+        shell: bash
+        run: |
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "Signing key detected — building with Tauri v2 updater artifacts enabled."
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
+          else
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          fi
 
       - name: Stage macOS artifacts & SHA-256 checksums
         if: runner.os == 'macOS'
@@ -71,6 +82,7 @@ jobs:
           mkdir -p release-assets
           cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg release-assets/
           tar -czf release-assets/Scylla-macOS-arm64.app.tar.gz -C src-tauri/target/${{ matrix.target }}/release/bundle/macos Scylla.app
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.sig release-assets/ 2>/dev/null || true
           (cd release-assets && shasum -a 256 *.dmg *.tar.gz > SHA256SUMS-macos-arm64.txt)
           ls -lh release-assets
 
@@ -81,6 +93,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" release-assets/
           Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" release-assets/
+          Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.sig" -ErrorAction SilentlyContinue | Copy-Item -Destination release-assets/
           $files = Get-ChildItem -File release-assets
           $lines = foreach ($f in $files) {
             $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
@@ -107,6 +120,40 @@ jobs:
           path: dist-artifacts
           merge-multiple: true
 
+      - name: Generate channel-separated Tauri v2 updater manifest
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          if [[ "${TAG}" == *-* ]]; then
+            MANIFEST_NAME="latest-beta.json"
+          else
+            MANIFEST_NAME="latest-stable.json"
+          fi
+          PUB_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          WIN_EXE="$(basename "$(ls dist-artifacts/*.exe | head -n 1)")"
+          MAC_TAR="Scylla-macOS-arm64.app.tar.gz"
+          WIN_SIG="$(cat dist-artifacts/*.exe.sig 2>/dev/null || echo '')"
+          MAC_SIG="$(cat dist-artifacts/*.app.tar.gz.sig 2>/dev/null || echo '')"
+          cat > "dist-artifacts/${MANIFEST_NAME}" <<EOF
+          {
+            "version": "${VERSION}",
+            "notes": "Scylla ${TAG} desktop release. Verify checksums in SHA256SUMS-*.txt.",
+            "pub_date": "${PUB_DATE}",
+            "platforms": {
+              "windows-x86_64": {
+                "signature": "${WIN_SIG}",
+                "url": "https://github.com/ish4ra/Scylla/releases/download/${TAG}/${WIN_EXE}"
+              },
+              "darwin-aarch64": {
+                "signature": "${MAC_SIG}",
+                "url": "https://github.com/ish4ra/Scylla/releases/download/${TAG}/${MAC_TAR}"
+              }
+            }
+          }
+          EOF
+          cat "dist-artifacts/${MANIFEST_NAME}"
+
       - name: Create Draft GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -118,6 +165,7 @@ jobs:
 
             - **Windows (x64):** NSIS `.exe` installer (per-user, no admin required) & `.msi` package.
             - **macOS (Apple Silicon M1/M2/M3/M4):** `.dmg` & `.app.tar.gz` (ad-hoc signed; no paid Apple Developer certificate).
+            - **In-App Updater Manifest:** Channel-separated `latest-stable.json` / `latest-beta.json` attached automatically.
 
             > **macOS First-Launch Note (Ad-Hoc Signed):** If macOS Gatekeeper warns that Scylla is from an unidentified developer, drag `Scylla.app` to `/Applications` and run once in Terminal:
             > ```bash

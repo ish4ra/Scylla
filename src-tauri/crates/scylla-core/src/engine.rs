@@ -30,11 +30,38 @@ pub struct OpenAiToolCall {
     pub function: OpenAiToolFunction,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImageUrlPart {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentPart {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrlPart },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum MessageContent {
+    Text(String),
+    Parts(Vec<ContentPart>),
+}
+
+impl Default for MessageContent {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessagePayload {
     pub role: String,
     #[serde(default)]
-    pub content: String,
+    pub content: MessageContent,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,6 +166,20 @@ pub async fn detect_local_runtimes() -> Vec<DetectedRuntime> {
         ("lmstudio", "LM Studio", "http://127.0.0.1:1234", "/v1/models", "llm"),
         ("llamacpp", "llama.cpp Server", "http://127.0.0.1:8080", "/v1/models", "llm"),
         ("comfyui", "ComfyUI Media Engine", "http://127.0.0.1:8188", "/system_stats", "media"),
+        (
+            "scylla-whisper",
+            "Scylla Whisper STT Sidecar",
+            "http://127.0.0.1:11441",
+            "/health",
+            "audio",
+        ),
+        (
+            "local-tts",
+            "Local TTS Server (Kokoro / Piper)",
+            "http://127.0.0.1:8880",
+            "/v1/models",
+            "audio",
+        ),
     ];
 
     let mut out = Vec::new();
@@ -741,5 +782,47 @@ mod tests {
         assert_eq!(res[0].id, "call_abc");
         assert_eq!(res[0].function.name, "write_file");
         assert!(res[0].function.arguments.contains("src/main.rs"));
+    }
+
+    #[test]
+    fn serializes_multimodal_image_url_payload_and_plain_text() {
+        let text_msg = ChatMessagePayload {
+            role: "user".into(),
+            content: MessageContent::Text("hello".into()),
+            tool_call_id: None,
+            name: None,
+            tool_calls: None,
+        };
+        let text_json = serde_json::to_value(&text_msg).expect("serialize text");
+        assert_eq!(text_json["content"], "hello");
+
+        let vlm_msg = ChatMessagePayload {
+            role: "user".into(),
+            content: MessageContent::Parts(vec![
+                ContentPart::Text {
+                    text: "What is in this screenshot?".into(),
+                },
+                ContentPart::ImageUrl {
+                    image_url: ImageUrlPart {
+                        url: "data:image/png;base64,iVBORw0KGgo=".into(),
+                        detail: Some("auto".into()),
+                    },
+                },
+            ]),
+            tool_call_id: None,
+            name: None,
+            tool_calls: None,
+        };
+        let vlm_json = serde_json::to_value(&vlm_msg).expect("serialize vlm");
+        assert_eq!(vlm_json["content"][0]["type"], "text");
+        assert_eq!(vlm_json["content"][1]["type"], "image_url");
+        assert_eq!(
+            vlm_json["content"][1]["image_url"]["url"],
+            "data:image/png;base64,iVBORw0KGgo="
+        );
+
+        let roundtrip: ChatMessagePayload =
+            serde_json::from_value(vlm_json).expect("deserialize vlm");
+        assert_eq!(roundtrip.content, vlm_msg.content);
     }
 }

@@ -230,6 +230,49 @@ export const CURATED_MODELS: CatalogModel[] = [
     tags: ["vision", "multimodal", "abliterated", "uncensored"],
     source: "curated",
   },
+  {
+    id: "qwen2.5-vl-7b-instruct",
+    name: "Qwen2.5-VL 7B Instruct (Vision + OCR)",
+    provider: "Alibaba Qwen",
+    hfRepo: "bartowski/Qwen_Qwen2.5-VL-7B-Instruct-GGUF",
+    filename: "Qwen_Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    downloadUrl:
+      "https://huggingface.co/bartowski/Qwen_Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen_Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
+    category: "vision",
+    secondaryCategories: ["chat", "coding"],
+    uncensored: false,
+    sizeGb: 4.7,
+    paramsB: 7,
+    quant: "Q4_K_M",
+    contextLength: 32768,
+    supportsTools: true,
+    description:
+      "Top-tier local multimodal VLM for screenshots, UI mockups, code diagrams, and dense OCR. Supports drag-and-drop base64 image payloads.",
+    tags: ["vision", "vlm", "qwen2.5-vl", "ocr", "multimodal"],
+    source: "curated",
+  },
+  {
+    id: "pixtral-12b-2409",
+    name: "Pixtral 12B (Multimodal Vision)",
+    provider: "Mistral AI",
+    hfRepo: "bartowski/pixtral-12b-GGUF",
+    filename: "pixtral-12b-Q4_K_M.gguf",
+    downloadUrl:
+      "https://huggingface.co/bartowski/pixtral-12b-GGUF/resolve/main/pixtral-12b-Q4_K_M.gguf",
+    category: "vision",
+    secondaryCategories: ["chat"],
+    uncensored: true,
+    abliteratedMethod: "Apache 2.0 Open Weights",
+    sizeGb: 7.5,
+    paramsB: 12,
+    quant: "Q4_K_M",
+    contextLength: 32768,
+    supportsTools: true,
+    description:
+      "Mistral's native variable-resolution multimodal VLM for complex charts, screenshots, and multi-image reasoning.",
+    tags: ["vision", "vlm", "pixtral", "multimodal", "uncensored"],
+    source: "curated",
+  },
 
   // ── IMAGE GENERATION (ZERO NODE-GRAPHS) ────────────────────────────────
   {
@@ -379,6 +422,44 @@ export const CURATED_MODELS: CatalogModel[] = [
     description:
       "Local text-to-music and sound synthesis with vocals and instrumental control.",
     tags: ["audio", "music", "uncensored"],
+    source: "curated",
+  },
+  {
+    id: "whisper-base-en-ggml",
+    name: "Whisper Base EN (Fast Local STT)",
+    provider: "OpenAI / whisper.cpp",
+    hfRepo: "ggerganov/whisper.cpp",
+    filename: "ggml-base.en.bin",
+    downloadUrl:
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+    category: "audio",
+    uncensored: true,
+    abliteratedMethod: "MIT Open Speech Weights",
+    sizeGb: 0.15,
+    quant: "GGML FP16",
+    supportsTools: false,
+    description:
+      "Ultra-fast 148 MB local English speech-to-text model for instant push-to-talk dictation via Scylla's Whisper sidecar.",
+    tags: ["audio", "whisper", "stt", "voice", "fast"],
+    source: "curated",
+  },
+  {
+    id: "whisper-large-v3-turbo-q5",
+    name: "Whisper Large v3 Turbo (Multilingual STT)",
+    provider: "OpenAI / whisper.cpp",
+    hfRepo: "ggerganov/whisper.cpp",
+    filename: "ggml-large-v3-turbo-q5_0.bin",
+    downloadUrl:
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+    category: "audio",
+    uncensored: true,
+    abliteratedMethod: "MIT Open Multilingual Weights",
+    sizeGb: 0.57,
+    quant: "GGML Q5_0",
+    supportsTools: false,
+    description:
+      "High-accuracy 99-language speech-to-text model (including Sinhala & English) quantized to 574 MB for local Whisper sidecar.",
+    tags: ["audio", "whisper", "stt", "multilingual", "voice"],
     source: "curated",
   },
 ];

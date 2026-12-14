@@ -11,8 +11,12 @@ import { searchHuggingFaceModels } from "../lib/huggingface";
 import {
   callMcpTool,
   cancelLocalChatStream,
+  checkAppUpdates,
+  deleteThreadFromDb,
   detectLocalRuntimes,
   downloadModelToLocal,
+  exportThreadFromDb,
+  getUpdaterConfig,
   inspectManagedSidecars,
   isTauriDesktop,
   listInstalledModels,
@@ -20,6 +24,7 @@ import {
   listMcpServerTools,
   listenTauriEvent,
   listWorkspaceFiles,
+  loadSessionState,
   previewWorkspaceFileDiff,
   provisionManagedSidecar,
   readWorkspaceFile,
@@ -27,25 +32,39 @@ import {
   runComfyUiMedia,
   runLocalChatStream,
   runWorkspaceShellCommand,
+  saveThreadToDb,
   scanDeviceHardware,
+  searchConversations,
   searchWorkspaceFiles,
+  setAppSetting,
+  setUpdateChannel,
   SIMULATION_PROFILES,
   startManagedComfyUi,
   startManagedLlamaServer,
   startManagedMlxServer,
+  startManagedWhisperServer,
   stopManagedSidecar,
+  synthesizeLocalTts,
+  transcribeLocalAudio,
   upsertMcpServer,
   writeWorkspaceFile,
 } from "../lib/tauriBridge";
 import { applyThemeCssVars } from "../lib/themes";
+import { buildMultimodalMessageContent } from "../lib/vision";
 import type {
   AgentActionStep,
+  AudioTranscriptionResult,
   CatalogModel,
   ChatMessagePayload,
+  ConversationSearchHit,
   DetectedRuntime,
   DownloadProgressEvent,
+  ExportedThread,
+  ExportFormat,
   HardwareProfile,
+  ImageAttachment,
   LocalModelFile,
+  LocalTtsResult,
   McpServerConfig,
   McpToolInfo,
   ModelCategory,
@@ -57,6 +76,10 @@ import type {
   StudioMessage,
   StudioThread,
   ThemeConfig,
+  TranscriptHistoryItem,
+  UpdateChannel,
+  UpdateCheckResult,
+  UpdaterConfigInfo,
 } from "../types/scylla";
 
 export type NavSection =
@@ -65,6 +88,7 @@ export type NavSection =
   | "agentic"
   | "image"
   | "video"
+  | "audio"
   | "hub"
   | "settings";
 
@@ -101,9 +125,20 @@ interface StudioState {
   mcpError: string | null;
   threads: StudioThread[];
   activeThreadId: string;
+  dbPath: string;
+  searchQuery: string;
+  searchHits: ConversationSearchHit[];
+  searchingThreads: boolean;
   generating: boolean;
   activeStreamRequestId: string | null;
   pendingContinuations: Record<string, PendingAgentContinuation>;
+  transcripts: TranscriptHistoryItem[];
+  audioBusy: boolean;
+  audioError: string | null;
+  updaterConfig: UpdaterConfigInfo | null;
+  updateCheck: UpdateCheckResult | null;
+  checkingUpdates: boolean;
+  updateError: string | null;
   theme: ThemeConfig;
 
   setActiveNav: (nav: NavSection) => void;
@@ -114,6 +149,7 @@ interface StudioState {
   launchLlamaWithModel: (model: CatalogModel) => Promise<void>;
   launchMlxWithModel: (modelRef: string) => Promise<void>;
   launchComfyUi: () => Promise<void>;
+  launchWhisperServer: (modelRef?: string) => Promise<void>;
   stopSidecar: (kind: SidecarKind) => Promise<void>;
   searchHf: (
     query: string,
@@ -123,19 +159,41 @@ interface StudioState {
   downloadModel: (model: CatalogModel) => Promise<void>;
   selectModelForActiveSession: (model: CatalogModel) => void;
   createThread: (mode: StudioThread["mode"]) => void;
+  deleteThread: (id: string) => Promise<void>;
   setActiveThread: (id: string) => void;
   setThreadWorkspacePath: (path: string) => void;
   toggleThreadUncensored: () => void;
+  searchThreads: (query: string) => Promise<void>;
+  exportActiveThread: (format: ExportFormat) => Promise<ExportedThread | null>;
   sendPrompt: (
     prompt: string,
-    mediaOpts?: { aspect: string; steps: number; seed: number }
+    opts?: {
+      aspect?: string;
+      steps?: number;
+      seed?: number;
+      attachments?: ImageAttachment[];
+    }
   ) => Promise<void>;
   stopGeneration: () => Promise<void>;
   approveAgentStep: (messageId: string, stepId: string) => Promise<void>;
   rejectAgentStep: (messageId: string, stepId: string) => Promise<void>;
+  transcribeAudioBlob: (params: {
+    audioBase64: string;
+    mimeType: string;
+    filename: string;
+    language?: string;
+  }) => Promise<AudioTranscriptionResult | null>;
+  speakLocalText: (params: {
+    text: string;
+    voice?: string;
+    rate?: number;
+  }) => Promise<LocalTtsResult | null>;
+  sendTranscriptToChat: (text: string) => Promise<void>;
   saveMcpServer: (server: McpServerConfig) => Promise<void>;
   deleteMcpServer: (serverId: string) => Promise<void>;
   discoverMcpTools: (server?: McpServerConfig) => Promise<void>;
+  changeUpdateChannel: (channel: UpdateChannel) => Promise<void>;
+  checkForAppUpdates: () => Promise<void>;
   updateTheme: (patch: Partial<ThemeConfig>) => void;
 }
 
@@ -174,19 +232,19 @@ const INITIAL_THREADS: StudioThread[] = [
         role: "assistant",
         modelName: "Qwen 2.5 Coder 7B Abliterated",
         reasoning:
-          "Scanned local hardware profile -> auto-selected best-fit uncensored coding weights and armed SSE token streaming, workspace diff approvals, and MCP tool bridge.",
+          "Scanned local hardware profile -> auto-selected best-fit uncensored coding weights and armed SQLite FTS5 persistence, Vision attachments, Whisper Voice Studio, and MCP tool bridge.",
         content:
-          "Scylla Studio Phase 2 is ready. Provision **llama-server**, **MLX**, or **ComfyUI** with one click in **Customize**, download any FOSS/uncensored model in **Model Hub**, or start streaming & running workspace agent tools right here.",
+          "Scylla Studio **v0.3.0-beta.1** is ready. Conversations persist locally in `~/.scylla/scylla.db` with instant FTS5 search & export, drag-and-drop/paste images for local VLMs (`Qwen2.5-VL`, `Pixtral`, `Gemma 3`), and record/transcribe locally in **Audio Studio**.",
         createdAt: Date.now() - 120_000,
         agentSteps: [
           {
             id: "step-init-1",
             tool: "list_dir",
-            title: "Workspace Sandbox + MCP Bridge Armed",
+            title: "SQLite Persistence, Vision VLM & Voice Studio Armed",
             target: "~/projects/scylla",
             status: "completed",
             output:
-              "Live SSE streaming, unified file diff approval gates, shell timeout guard, and MCP JSON-RPC client ready.",
+              "Local SQLite (~/.scylla/scylla.db), multimodal base64 image payloads, Whisper STT + local TTS, and stable/beta updater channels ready.",
           },
         ],
       },
@@ -199,6 +257,20 @@ export const useStudioStore = create<StudioState>((set, get) => {
   if (typeof document !== "undefined") {
     applyThemeCssVars(initialTheme);
   }
+
+  /** Persist a single thread to `~/.scylla/scylla.db` cleanly without blocking UI */
+  const persistThread = (threadId: string) => {
+    const thread = get().threads.find((t) => t.id === threadId);
+    if (!thread) return;
+    // Strip transient streaming flag before storing on disk
+    const snapshot: StudioThread = {
+      ...thread,
+      messages: thread.messages.map(({ streaming: _s, requestId: _r, ...rest }) => rest),
+    };
+    void saveThreadToDb(snapshot).catch(() => {
+      // ignore persistence errors during transient state
+    });
+  };
 
   /** Helper: update a single assistant message inside a thread */
   const patchMessage = (
@@ -250,6 +322,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           "_Reached maximum automatic tool-loop steps (8)._",
       }));
       set({ generating: false, activeStreamRequestId: null });
+      persistThread(threadId);
       return;
     }
 
@@ -285,10 +358,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
     // If no tool calls or cancelled, turn is complete!
     if (!allowTools || res.cancelled || !res.tool_calls || res.tool_calls.length === 0) {
       set({ generating: false, activeStreamRequestId: null });
+      persistThread(threadId);
       return;
     }
 
-    // Append the assistant tool_calls turn to protocol history
     const assistantTurn: ChatMessagePayload = {
       role: "assistant",
       content: res.content || "",
@@ -296,7 +369,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
     };
     const nextHistory: ChatMessagePayload[] = [...messages, assistantTurn];
 
-    // Execute read-only tools automatically; pause on first approval-gated tool
     for (const tc of res.tool_calls) {
       const fnName = tc.function.name;
       const args = parseToolArguments(tc.function.arguments);
@@ -373,7 +445,6 @@ export const useStudioStore = create<StudioState>((set, get) => {
           content: toolOutput.slice(0, 8000),
         });
       } else {
-        // Approval-gated tool: write_file, run_shell, or MCP tool
         let diffPreview: string | undefined;
         let title = "Approve Tool Action";
         let target = workspacePath;
@@ -450,11 +521,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
             },
           },
         }));
+        persistThread(threadId);
         return;
       }
     }
 
-    // All tools in this turn were read-only: continue the agent loop automatically!
     await runAgentTurn({
       threadId,
       messageId,
@@ -488,9 +559,20 @@ export const useStudioStore = create<StudioState>((set, get) => {
     mcpError: null,
     threads: INITIAL_THREADS,
     activeThreadId: INITIAL_THREADS[0].id,
+    dbPath: "~/.scylla/scylla.db",
+    searchQuery: "",
+    searchHits: [],
+    searchingThreads: false,
     generating: false,
     activeStreamRequestId: null,
     pendingContinuations: {},
+    transcripts: [],
+    audioBusy: false,
+    audioError: null,
+    updaterConfig: null,
+    updateCheck: null,
+    checkingUpdates: false,
+    updateError: null,
     theme: initialTheme,
 
     setActiveNav: (nav) => {
@@ -508,6 +590,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           const existing = threads.find((t) => t.mode === nav);
           if (existing) {
             set({ activeThreadId: existing.id });
+            void setAppSetting("active_thread_id", existing.id);
           } else {
             const best = pickBestModelForMode(hardware, nav, true);
             const newThread: StudioThread = {
@@ -518,12 +601,15 @@ export const useStudioStore = create<StudioState>((set, get) => {
               uncensoredMode: true,
               workspacePath: "~/workspace",
               messages: [],
+              createdAt: Date.now(),
               updatedAt: Date.now(),
             };
             set({
               threads: [newThread, ...threads],
               activeThreadId: newThread.id,
             });
+            persistThread(newThread.id);
+            void setAppSetting("active_thread_id", newThread.id);
           }
         }
       }
@@ -591,18 +677,37 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
       try {
         const hw = await scanDeviceHardware();
-        const [runtimes, installed, sidecars, mcpServers] = await Promise.all([
-          detectLocalRuntimes(),
-          listInstalledModels(),
-          inspectManagedSidecars(hw),
-          listMcpServers(),
-        ]);
+        const [runtimes, installed, sidecars, mcpServers, sessionSnap, updaterConfig] =
+          await Promise.all([
+            detectLocalRuntimes(),
+            listInstalledModels(),
+            inspectManagedSidecars(hw),
+            listMcpServers(),
+            loadSessionState(),
+            getUpdaterConfig(),
+          ]);
+
+        let restoredThreads = sessionSnap.threads;
+        if (restoredThreads.length === 0) {
+          restoredThreads = INITIAL_THREADS;
+          void saveThreadToDb(INITIAL_THREADS[0]);
+        }
+        const restoredActiveId =
+          sessionSnap.activeThreadId &&
+          restoredThreads.some((t) => t.id === sessionSnap.activeThreadId)
+            ? sessionSnap.activeThreadId
+            : restoredThreads[0].id;
+
         set({
           hardware: hw,
           runtimes,
           installedModels: installed,
           sidecars,
           mcpServers,
+          threads: restoredThreads,
+          activeThreadId: restoredActiveId,
+          dbPath: sessionSnap.dbPath,
+          updaterConfig,
           hardwareScanning: false,
         });
       } catch {
@@ -743,6 +848,34 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
     },
 
+    launchWhisperServer: async (modelRef) => {
+      const { hardware } = get();
+      set((s) => ({
+        sidecarBusy: { ...s.sidecarBusy, whisper_server: true },
+        sidecarError: null,
+        audioError: null,
+      }));
+      try {
+        await startManagedWhisperServer(modelRef, hardware);
+        const [sidecars, runtimes] = await Promise.all([
+          inspectManagedSidecars(hardware),
+          detectLocalRuntimes(),
+        ]);
+        set((s) => ({
+          sidecars,
+          runtimes,
+          sidecarBusy: { ...s.sidecarBusy, whisper_server: false },
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          sidecarBusy: { ...s.sidecarBusy, whisper_server: false },
+          sidecarError: msg,
+          audioError: msg,
+        }));
+      }
+    },
+
     stopSidecar: async (kind) => {
       set((s) => ({
         sidecarBusy: { ...s.sidecarBusy, [kind]: true },
@@ -796,7 +929,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
                 filename: model.filename,
                 path: `${get().hardware.models_dir}/${model.filename}`,
                 size_gb: model.sizeGb,
-                format: model.filename.endsWith(".safetensors") ? "safetensors" : "gguf",
+                format: model.filename.endsWith(".safetensors")
+                  ? "safetensors"
+                  : model.filename.endsWith(".bin")
+                    ? "ggml"
+                    : "gguf",
               },
             ];
         set((s) => {
@@ -816,6 +953,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     selectModelForActiveSession: (model) => {
+      if (model.category === "audio") {
+        set({ activeNav: "audio" });
+        return;
+      }
       const targetMode: StudioThread["mode"] =
         model.category === "image"
           ? "image"
@@ -835,10 +976,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
           activeThreadId: existing.id,
           threads: threads.map((t) =>
             t.id === existing.id
-              ? { ...t, modelId: model.id, uncensoredMode: model.uncensored }
+              ? { ...t, modelId: model.id, uncensoredMode: model.uncensored, updatedAt: Date.now() }
               : t
           ),
         });
+        persistThread(existing.id);
+        void setAppSetting("active_thread_id", existing.id);
       } else {
         const created: StudioThread = {
           id: `thread-${targetMode}-${Date.now()}`,
@@ -848,6 +991,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           uncensoredMode: model.uncensored,
           workspacePath: "~/workspace",
           messages: [],
+          createdAt: Date.now(),
           updatedAt: Date.now(),
         };
         set({
@@ -855,6 +999,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
           activeThreadId: created.id,
           threads: [created, ...threads],
         });
+        persistThread(created.id);
+        void setAppSetting("active_thread_id", created.id);
       }
     },
 
@@ -868,6 +1014,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         uncensoredMode: true,
         workspacePath: "~/workspace",
         messages: [],
+        createdAt: Date.now(),
         updatedAt: Date.now(),
       };
       set((s) => ({
@@ -875,12 +1022,42 @@ export const useStudioStore = create<StudioState>((set, get) => {
         activeThreadId: created.id,
         threads: [created, ...s.threads],
       }));
+      persistThread(created.id);
+      void setAppSetting("active_thread_id", created.id);
+    },
+
+    deleteThread: async (id) => {
+      await deleteThreadFromDb(id);
+      const { threads, activeThreadId, hardware } = get();
+      const remaining = threads.filter((t) => t.id !== id);
+      if (remaining.length === 0) {
+        const best = pickBestModelForMode(hardware, "chat", true);
+        const fresh: StudioThread = {
+          id: `thread-chat-${Date.now()}`,
+          title: "New Chat Session",
+          mode: "chat",
+          modelId: best.id,
+          uncensoredMode: true,
+          workspacePath: "~/workspace",
+          messages: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        set({ threads: [fresh], activeThreadId: fresh.id });
+        persistThread(fresh.id);
+        void setAppSetting("active_thread_id", fresh.id);
+        return;
+      }
+      const nextActive = activeThreadId === id ? remaining[0].id : activeThreadId;
+      set({ threads: remaining, activeThreadId: nextActive });
+      void setAppSetting("active_thread_id", nextActive);
     },
 
     setActiveThread: (id) => {
       const found = get().threads.find((t) => t.id === id);
       if (found) {
-        set({ activeThreadId: id, activeNav: found.mode });
+        set({ activeThreadId: id, activeNav: found.mode, searchQuery: "", searchHits: [] });
+        void setAppSetting("active_thread_id", id);
       }
     },
 
@@ -888,9 +1065,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const { activeThreadId, threads } = get();
       set({
         threads: threads.map((t) =>
-          t.id === activeThreadId ? { ...t, workspacePath: path } : t
+          t.id === activeThreadId ? { ...t, workspacePath: path, updatedAt: Date.now() } : t
         ),
       });
+      persistThread(activeThreadId);
     },
 
     toggleThreadUncensored: () => {
@@ -902,15 +1080,46 @@ export const useStudioStore = create<StudioState>((set, get) => {
       set({
         threads: threads.map((t) =>
           t.id === activeThreadId
-            ? { ...t, uncensoredMode: nextUncensored, modelId: best.id }
+            ? { ...t, uncensoredMode: nextUncensored, modelId: best.id, updatedAt: Date.now() }
             : t
         ),
       });
+      persistThread(activeThreadId);
     },
 
-    sendPrompt: async (prompt, mediaOpts) => {
+    searchThreads: async (query) => {
+      set({ searchQuery: query });
+      if (!query.trim()) {
+        set({ searchHits: [], searchingThreads: false });
+        return;
+      }
+      set({ searchingThreads: true });
+      try {
+        const hits = await searchConversations(query, 20);
+        if (get().searchQuery === query) {
+          set({ searchHits: hits, searchingThreads: false });
+        }
+      } catch {
+        set({ searchingThreads: false });
+      }
+    },
+
+    exportActiveThread: async (format) => {
+      const { activeThreadId } = get();
+      persistThread(activeThreadId);
+      try {
+        const exported = await exportThreadFromDb(activeThreadId, format);
+        return exported;
+      } catch {
+        return null;
+      }
+    },
+
+    sendPrompt: async (prompt, opts) => {
       const trimmed = prompt.trim();
-      if (!trimmed) return;
+      const attachments = opts?.attachments ?? [];
+      if (!trimmed && attachments.length === 0) return;
+
       const { threads, activeThreadId, runtimes, hfResults, hardware } = get();
       const active = threads.find((t) => t.id === activeThreadId);
       if (!active) return;
@@ -920,16 +1129,23 @@ export const useStudioStore = create<StudioState>((set, get) => {
         allModels.find((m) => m.id === active.modelId) ??
         pickBestModelForMode(hardware, active.mode, active.uncensoredMode);
 
+      const displayPrompt =
+        trimmed ||
+        (attachments.length === 1
+          ? `Analyze attached image: ${attachments[0].name}`
+          : `Analyze ${attachments.length} attached images`);
+
       const userMsg: StudioMessage = {
         id: `u-${Date.now()}`,
         role: "user",
-        content: trimmed,
+        content: displayPrompt,
+        attachments: attachments.length > 0 ? attachments : undefined,
         createdAt: Date.now(),
       };
 
       const nextTitle =
         active.messages.length === 0
-          ? trimmed.slice(0, 40) + (trimmed.length > 40 ? "…" : "")
+          ? displayPrompt.slice(0, 40) + (displayPrompt.length > 40 ? "…" : "")
           : active.title;
 
       set({
@@ -940,12 +1156,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
             : t
         ),
       });
+      persistThread(activeThreadId);
 
       // Handle Image / Video lane cleanly without exposing node graphs
       if (active.mode === "image" || active.mode === "video") {
-        const seed = mediaOpts?.seed ?? Math.floor(Math.random() * 9_999_999);
-        const aspect = mediaOpts?.aspect ?? "16:9";
-        const steps = mediaOpts?.steps ?? 24;
+        const seed = opts?.seed ?? Math.floor(Math.random() * 9_999_999);
+        const aspect = opts?.aspect ?? "16:9";
+        const steps = opts?.steps ?? 24;
         const msgId = `a-${Date.now()}`;
         const comfyOnline = runtimes.find((r) => r.kind === "media" && r.online);
 
@@ -960,7 +1177,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           createdAt: Date.now(),
           mediaPreview: {
             kind: active.mode,
-            prompt: trimmed,
+            prompt: displayPrompt,
             aspect,
             steps,
             seed,
@@ -981,7 +1198,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             const dims = aspectToDimensions(aspect);
             const rendered = await runComfyUiMedia({
               comfyEndpoint: comfyOnline.endpoint,
-              prompt: trimmed,
+              prompt: displayPrompt,
               width: dims.width,
               height: dims.height,
               steps,
@@ -1008,10 +1225,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
           }
         }
         set({ generating: false });
+        persistThread(activeThreadId);
         return;
       }
 
-      // Live local OpenAI-compatible SSE streaming + agent tool loop
+      // Live local OpenAI-compatible SSE streaming + VLM multimodal payload + agent tool loop
       const onlineLlm = runtimes.find((r) => r.kind === "llm" && r.online);
       const allowTools = active.mode === "coding" || active.mode === "agentic";
       const assistantMsgId = `a-${Date.now()}`;
@@ -1046,7 +1264,10 @@ export const useStudioStore = create<StudioState>((set, get) => {
           { role: "system", content: systemPrompt },
           ...[...active.messages, userMsg].map((m) => ({
             role: m.role,
-            content: m.content,
+            content:
+              m.role === "user"
+                ? buildMultimodalMessageContent(m.content, m.attachments)
+                : m.content,
           })),
         ];
 
@@ -1071,20 +1292,27 @@ export const useStudioStore = create<StudioState>((set, get) => {
               `Local engine stream error: ${err instanceof Error ? err.message : String(err)}`,
           }));
           set({ generating: false, activeStreamRequestId: null });
+          persistThread(activeThreadId);
           return;
         }
       }
 
       // Clean preview / offline guidance response before a local sidecar is started
       const previewStepId = `step-${Date.now()}`;
+      const visionNote =
+        attachments.length > 0
+          ? `\n\n_Prepared OpenAI base64 multimodal payload with ${attachments.length} image(s) (${attachments.map((a) => a.name).join(", ")}) for local VLMs such as **Qwen2.5-VL 7B**, **Pixtral 12B**, or **Gemma 3 Vision**._`
+          : "";
       const assistantMsg: StudioMessage = {
         id: assistantMsgId,
         role: "assistant",
         modelName: model.name,
-        reasoning: `Active profile: ${hardware.gpus[0]?.name ?? hardware.cpu_brand} (${hardware.primary_vram_gb} GB VRAM / ${hardware.total_ram_gb} GB RAM) · Backend: ${hardware.recommended_backend.toUpperCase()} · Model: ${model.filename}`,
-        content: allowTools
-          ? `Ready to execute **${model.name}** with live SSE streaming & real workspace tools against \`${active.workspacePath}\`. Provision **llama-server** (or **MLX** on Apple Silicon) in **Customize** and load **${model.filename}** from **Model Hub** to run live edits & terminal commands.`
-          : `Prompt queued for **${model.name}** (${model.uncensored ? "Uncensored / Abliterated" : "Standard"}). Provision **llama-server** / **MLX** in **Customize** (or start Ollama / LM Studio) to stream tokens 100% locally.`,
+        reasoning: `Active profile: ${hardware.gpus[0]?.name ?? hardware.cpu_brand} (${hardware.primary_vram_gb} GB VRAM / ${hardware.total_ram_gb} GB RAM) · Backend: ${hardware.recommended_backend.toUpperCase()} · Model: ${model.filename}${attachments.length > 0 ? ` · Vision attachments: ${attachments.length}` : ""}`,
+        content:
+          (allowTools
+            ? `Ready to execute **${model.name}** with live SSE streaming & real workspace tools against \`${active.workspacePath}\`. Provision **llama-server** (or **MLX** on Apple Silicon) in **Customize** and load **${model.filename}** from **Model Hub** to run live edits & terminal commands.`
+            : `Prompt queued for **${model.name}** (${model.uncensored ? "Uncensored / Abliterated" : "Standard"}). Provision **llama-server** / **MLX** in **Customize** (or start Ollama / LM Studio) to stream tokens 100% locally.`) +
+          visionNote,
         createdAt: Date.now(),
         agentSteps: allowTools
           ? [
@@ -1099,7 +1327,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
                 status: "pending_approval",
                 diffPreview:
                   active.mode === "coding"
-                    ? `--- a/src/handler.ts\n+++ b/src/handler.ts\n@@ -1,3 +1,5 @@\n+// Prompt: ${trimmed.slice(0, 64)}\n export function handleLocalTask() {\n+  return { status: "ready", engine: "scylla-local" };\n }`
+                    ? `--- a/src/handler.ts\n+++ b/src/handler.ts\n@@ -1,3 +1,5 @@\n+// Prompt: ${displayPrompt.slice(0, 64)}\n export function handleLocalTask() {\n+  return { status: "ready", engine: "scylla-local" };\n }`
                     : `$ echo "Scylla workspace agent ready"`,
               },
             ]
@@ -1113,6 +1341,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             : t
         ),
       }));
+      persistThread(activeThreadId);
     },
 
     stopGeneration: async () => {
@@ -1121,6 +1350,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         await cancelLocalChatStream(reqId);
       }
       set({ generating: false, activeStreamRequestId: null });
+      persistThread(get().activeThreadId);
     },
 
     approveAgentStep: async (messageId, stepId) => {
@@ -1183,6 +1413,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             : st
         ),
       }));
+      persistThread(targetThreadId);
 
       if (cont) {
         set((s) => {
@@ -1221,6 +1452,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
               `Agent continuation error: ${err instanceof Error ? err.message : String(err)}`,
           }));
           set({ generating: false, activeStreamRequestId: null });
+          persistThread(cont.threadId);
         }
       }
     },
@@ -1237,6 +1469,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             : st
         ),
       }));
+      persistThread(targetThreadId);
 
       if (cont) {
         set((s) => {
@@ -1251,7 +1484,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
             role: "tool",
             tool_call_id: cont.toolCall.id,
             name: cont.toolCall.function.name,
-            content: "User rejected this tool execution. Do not retry the same action; summarize or ask how to proceed.",
+            content:
+              "User rejected this tool execution. Do not retry the same action; summarize or ask how to proceed.",
           },
         ];
 
@@ -1268,8 +1502,57 @@ export const useStudioStore = create<StudioState>((set, get) => {
           });
         } catch {
           set({ generating: false, activeStreamRequestId: null });
+          persistThread(cont.threadId);
         }
       }
+    },
+
+    transcribeAudioBlob: async (params) => {
+      set({ audioBusy: true, audioError: null });
+      const whisperSidecar = get().sidecars.find((s) => s.kind === "whisper_server");
+      try {
+        const res = await transcribeLocalAudio({
+          ...params,
+          whisperEndpoint: whisperSidecar?.endpoint,
+        });
+        const item: TranscriptHistoryItem = {
+          id: `tr-${Date.now()}`,
+          sourceName: params.filename,
+          text: res.text,
+          language: res.language,
+          engine: res.engine,
+          elapsedMs: res.elapsedMs,
+          createdAt: Date.now(),
+        };
+        set((s) => ({
+          audioBusy: false,
+          transcripts: [item, ...s.transcripts].slice(0, 30),
+        }));
+        return res;
+      } catch (err) {
+        set({
+          audioBusy: false,
+          audioError: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    },
+
+    speakLocalText: async (params) => {
+      set({ audioError: null });
+      try {
+        return await synthesizeLocalTts(params);
+      } catch (err) {
+        set({ audioError: err instanceof Error ? err.message : String(err) });
+        return null;
+      }
+    },
+
+    sendTranscriptToChat: async (text) => {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      get().setActiveNav("chat");
+      await get().sendPrompt(cleaned);
     },
 
     saveMcpServer: async (server) => {
@@ -1323,6 +1606,30 @@ export const useStudioStore = create<StudioState>((set, get) => {
         set({
           mcpBusy: false,
           mcpError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    changeUpdateChannel: async (channel) => {
+      set({ updateError: null });
+      try {
+        const cfg = await setUpdateChannel(channel);
+        set({ updaterConfig: cfg, updateCheck: null });
+      } catch (err) {
+        set({ updateError: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    checkForAppUpdates: async () => {
+      const channel = get().updaterConfig?.channel ?? "beta";
+      set({ checkingUpdates: true, updateError: null });
+      try {
+        const res = await checkAppUpdates(channel);
+        set({ updateCheck: res, checkingUpdates: false });
+      } catch (err) {
+        set({
+          checkingUpdates: false,
+          updateError: err instanceof Error ? err.message : String(err),
         });
       }
     },

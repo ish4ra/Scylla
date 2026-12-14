@@ -1,22 +1,33 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   Flame,
   FolderGit2,
+  ImagePlus,
   Loader2,
+  Mic,
   Plug,
   Send,
   Sparkles,
   Square,
   Terminal,
+  Volume2,
   X,
 } from "lucide-react";
 import { CURATED_MODELS } from "../lib/catalog";
 import { evaluateEligibility, rankBestForDevice } from "../lib/eligibility";
+import {
+  fileToImageAttachment,
+  formatBytesCompact,
+  readFileAsDataUrl,
+  validateImageFile,
+} from "../lib/vision";
 import { useStudioStore } from "../stores/useStudioStore";
+import type { ExportFormat, ImageAttachment } from "../types/scylla";
 import { TierBadge } from "./ModelHubView";
 
 export function WorkspaceView() {
@@ -36,6 +47,9 @@ export function WorkspaceView() {
     setThreadWorkspacePath,
     selectModelForActiveSession,
     toggleThreadUncensored,
+    exportActiveThread,
+    transcribeAudioBlob,
+    speakLocalText,
   } = useStudioStore();
 
   const [prompt, setPrompt] = useState("");
@@ -45,6 +59,25 @@ export function WorkspaceView() {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
 
+  // Vision / multimodal attachments state
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<ImageAttachment | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Export feedback state
+  const [exportBanner, setExportBanner] = useState<string | null>(null);
+
+  // Quick inline voice dictation & TTS read-aloud state
+  const [dictating, setDictating] = useState(false);
+  const [transcribingMic, setTranscribingMic] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const micRecorderRef = useRef<MediaRecorder | null>(null);
+  const micChunksRef = useRef<Blob[]>([]);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const ttsPlayerRef = useRef<HTMLAudioElement | null>(null);
+
   const thread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
   const allModels = [...CURATED_MODELS, ...hfResults];
   const categoryModels = rankBestForDevice(
@@ -52,7 +85,8 @@ export function WorkspaceView() {
     allModels.filter(
       (m) =>
         m.category === thread.mode ||
-        m.secondaryCategories?.includes(thread.mode)
+        m.secondaryCategories?.includes(thread.mode) ||
+        (thread.mode === "chat" && m.category === "vision")
     )
   );
   const activeModel =
@@ -64,18 +98,210 @@ export function WorkspaceView() {
   const isMedia = thread.mode === "image" || thread.mode === "video";
   const isAgentic = thread.mode === "coding" || thread.mode === "agentic";
 
+  const ingestImageFiles = async (fileList: File[] | FileList) => {
+    setAttachError(null);
+    const incoming = Array.from(fileList);
+    const added: ImageAttachment[] = [];
+    let currentCount = attachments.length;
+
+    for (const file of incoming) {
+      const check = validateImageFile(file, currentCount);
+      if (!check.ok) {
+        setAttachError(check.error ?? "Invalid image file.");
+        break;
+      }
+      try {
+        const att = await fileToImageAttachment(file);
+        added.push(att);
+        currentCount += 1;
+      } catch (err) {
+        setAttachError(err instanceof Error ? err.message : "Failed reading image.");
+      }
+    }
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added]);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isMedia) return;
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void ingestImageFiles(imageFiles);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    if (isMedia) return;
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length > 0) {
+      void ingestImageFiles(files);
+    }
+  };
+
+  const handleExport = async (format: ExportFormat) => {
+    const exported = await exportActiveThread(format);
+    if (!exported) return;
+    const blob = new Blob([exported.content], { type: exported.mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = exported.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setExportBanner(`Exported ${exported.filename}`);
+    setTimeout(() => setExportBanner(null), 2500);
+  };
+
+  const toggleQuickDictation = async () => {
+    setAttachError(null);
+    if (dictating) {
+      micRecorderRef.current?.stop();
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+      setDictating(false);
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setAttachError("Microphone unavailable in this environment.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      micChunksRef.current = [];
+      recorder.ondataavailable = (evt) => {
+        if (evt.data.size > 0) micChunksRef.current.push(evt.data);
+      };
+      recorder.onstop = async () => {
+        const mime = recorder.mimeType || "audio/webm";
+        const blob = new Blob(micChunksRef.current, { type: mime });
+        if (blob.size < 256) return;
+        setTranscribingMic(true);
+        try {
+          const dataUrl = await readFileAsDataUrl(blob);
+          const res = await transcribeAudioBlob({
+            audioBase64: dataUrl,
+            mimeType: mime.split(";")[0],
+            filename: `voice-prompt-${Date.now()}.webm`,
+          });
+          if (res?.text) {
+            setPrompt((prev) => (prev ? `${prev.trim()} ${res.text}` : res.text));
+          }
+        } catch (err) {
+          setAttachError(err instanceof Error ? err.message : String(err));
+        } finally {
+          setTranscribingMic(false);
+        }
+      };
+      recorder.start();
+      micRecorderRef.current = recorder;
+      setDictating(true);
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : "Microphone permission denied.");
+    }
+  };
+
+  const handleToggleReadAloud = async (msgId: string, text: string) => {
+    if (speakingMsgId === msgId) {
+      ttsPlayerRef.current?.pause();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setSpeakingMsgId(null);
+      return;
+    }
+    setSpeakingMsgId(msgId);
+    const res = await speakLocalText({ text });
+    if (res?.audioDataUrl) {
+      const audio = new Audio(res.audioDataUrl);
+      ttsPlayerRef.current = audio;
+      audio.onended = () => setSpeakingMsgId(null);
+      audio.onerror = () => setSpeakingMsgId(null);
+      await audio.play().catch(() => setSpeakingMsgId(null));
+      return;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.onend = () => setSpeakingMsgId(null);
+      utter.onerror = () => setSpeakingMsgId(null);
+      window.speechSynthesis.speak(utter);
+    } else {
+      setSpeakingMsgId(null);
+    }
+  };
+
   const handleSubmit = async () => {
-    if (!prompt.trim() || generating) return;
+    if ((!prompt.trim() && attachments.length === 0) || generating) return;
     const text = prompt;
+    const pendingImages = attachments;
     setPrompt("");
-    await sendPrompt(
-      text,
-      isMedia ? { aspect, steps, seed: Math.floor(Math.random() * 9999999) } : undefined
-    );
+    setAttachments([]);
+    setAttachError(null);
+    await sendPrompt(text, {
+      ...(isMedia ? { aspect, steps, seed: Math.floor(Math.random() * 9999999) } : {}),
+      attachments: pendingImages.length > 0 ? pendingImages : undefined,
+    });
   };
 
   return (
-    <div className="h-full flex overflow-hidden">
+    <div
+      className="h-full flex overflow-hidden relative"
+      onDragOver={(e) => {
+        if (!isMedia) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Drag-and-Drop Vision Overlay */}
+      {dragOver && !isMedia && (
+        <div className="absolute inset-0 z-40 bg-[#0C0D10]/85 backdrop-blur-xs border-2 border-dashed border-[#8162E8] flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <ImagePlus className="w-10 h-10 text-[#A688F3]" />
+          <div className="text-sm font-semibold">Drop images for Local Vision (VLM)</div>
+          <div className="text-xs font-mono text-[#2A89A0]">
+            PNG, JPEG, WebP, GIF · Base64 OpenAI multimodal payload
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Zoom Modal */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6 cursor-zoom-out"
+        >
+          <div className="max-w-4xl max-h-[85vh] space-y-2 text-center">
+            <img
+              src={lightboxImage.dataUrl}
+              alt={lightboxImage.name}
+              className="max-h-[78vh] rounded-xl border border-white/15 object-contain mx-auto"
+            />
+            <div className="text-xs font-mono text-zinc-400">
+              {lightboxImage.name} · {formatBytesCompact(lightboxImage.sizeBytes)}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Studio Pane */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Session Header */}
@@ -95,88 +321,124 @@ export function WorkspaceView() {
               {thread.mode}
             </span>
             <h2 className="text-sm font-medium truncate">{thread.title}</h2>
+            {exportBanner && (
+              <span className="text-[11px] font-mono text-emerald-400 shrink-0">
+                {exportBanner}
+              </span>
+            )}
           </div>
 
-          {/* Model Quick Switcher Pill */}
-          <div className="relative">
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Export Thread (.md / .json) */}
             <button
-              onClick={() => setModelPickerOpen((o) => !o)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border cursor-pointer transition"
+              onClick={() => void handleExport("markdown")}
+              title="Export thread as Markdown (.md)"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer hover:bg-white/5 transition"
               style={{
-                backgroundColor: "var(--scylla-surface)",
                 borderColor: "var(--scylla-border)",
+                color: "var(--scylla-muted)",
               }}
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  activeEligibility.tier === "smooth"
-                    ? "bg-emerald-400"
-                    : activeEligibility.tier === "shape"
-                      ? "bg-amber-400"
-                      : "bg-rose-500"
-                }`}
-              />
-              <span className="font-medium max-w-44 truncate">{activeModel.name}</span>
-              {activeModel.uncensored && (
-                <span className="text-[10px] font-mono text-[#A688F3]">UNC</span>
-              )}
-              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              <Download className="w-3 h-3" /> .md
+            </button>
+            <button
+              onClick={() => void handleExport("json")}
+              title="Export thread as JSON (.json)"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-mono border cursor-pointer hover:bg-white/5 transition"
+              style={{
+                borderColor: "var(--scylla-border)",
+                color: "var(--scylla-muted)",
+              }}
+            >
+              <Download className="w-3 h-3" /> .json
             </button>
 
-            {modelPickerOpen && (
-              <div
-                className="absolute right-0 mt-2 w-80 max-h-80 overflow-y-auto rounded-xl border shadow-2xl p-1.5 z-30"
+            {/* Model Quick Switcher Pill */}
+            <div className="relative">
+              <button
+                onClick={() => setModelPickerOpen((o) => !o)}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border cursor-pointer transition"
                 style={{
                   backgroundColor: "var(--scylla-surface)",
                   borderColor: "var(--scylla-border)",
                 }}
               >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    activeEligibility.tier === "smooth"
+                      ? "bg-emerald-400"
+                      : activeEligibility.tier === "shape"
+                        ? "bg-amber-400"
+                        : "bg-rose-500"
+                  }`}
+                />
+                <span className="font-medium max-w-44 truncate">{activeModel.name}</span>
+                {activeModel.uncensored && (
+                  <span className="text-[10px] font-mono text-[#A688F3]">UNC</span>
+                )}
+                <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              {modelPickerOpen && (
                 <div
-                  className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider"
-                  style={{ color: "var(--scylla-muted)" }}
+                  className="absolute right-0 mt-2 w-80 max-h-80 overflow-y-auto rounded-xl border shadow-2xl p-1.5 z-30"
+                  style={{
+                    backgroundColor: "var(--scylla-surface)",
+                    borderColor: "var(--scylla-border)",
+                  }}
                 >
-                  Best {thread.mode} models for your device
-                </div>
-                {categoryModels.map(({ model, eligibility }) => (
-                  <button
-                    key={model.id}
-                    onClick={() => {
-                      selectModelForActiveSession(model);
-                      setModelPickerOpen(false);
-                    }}
-                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-center justify-between gap-2 cursor-pointer"
+                  <div
+                    className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider"
+                    style={{ color: "var(--scylla-muted)" }}
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium truncate flex items-center gap-1.5">
-                        {model.name}
-                        {model.uncensored && (
-                          <span className="text-[9px] font-mono px-1 rounded bg-[#8162E8]/25 text-[#A688F3]">
-                            UNC
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="text-[11px] font-mono"
-                        style={{ color: "var(--scylla-muted)" }}
-                      >
-                        {model.quant} · {eligibility.estimated_speed_label}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
-                        eligibility.tier === "smooth"
-                          ? "bg-emerald-500/15 text-emerald-400"
-                          : eligibility.tier === "shape"
-                            ? "bg-amber-500/15 text-amber-300"
-                            : "bg-rose-500/15 text-rose-400"
-                      }`}
+                    Best {thread.mode} &amp; Vision models for your device
+                  </div>
+                  {categoryModels.map(({ model, eligibility }) => (
+                    <button
+                      key={model.id}
+                      onClick={() => {
+                        selectModelForActiveSession(model);
+                        setModelPickerOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-center justify-between gap-2 cursor-pointer"
                     >
-                      {eligibility.tier === "too_heavy" ? "Heavy" : eligibility.tier}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium truncate flex items-center gap-1.5">
+                          {model.name}
+                          {model.category === "vision" && (
+                            <span className="text-[9px] font-mono px-1 rounded bg-[#2A89A0]/25 text-[#2A89A0]">
+                              VLM
+                            </span>
+                          )}
+                          {model.uncensored && (
+                            <span className="text-[9px] font-mono px-1 rounded bg-[#8162E8]/25 text-[#A688F3]">
+                              UNC
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="text-[11px] font-mono"
+                          style={{ color: "var(--scylla-muted)" }}
+                        >
+                          {model.quant} · {eligibility.estimated_speed_label}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                          eligibility.tier === "smooth"
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : eligibility.tier === "shape"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-rose-500/15 text-rose-400"
+                        }`}
+                      >
+                        {eligibility.tier === "too_heavy" ? "Heavy" : eligibility.tier}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -198,7 +460,8 @@ export function WorkspaceView() {
                 <p className="text-xs max-w-md mx-auto" style={{ color: "var(--scylla-muted)" }}>
                   Zero setup. Active model:{" "}
                   <span className="text-white/90 font-medium">{activeModel.name}</span> (
-                  {activeEligibility.estimated_speed_label}). Just type your prompt below.
+                  {activeEligibility.estimated_speed_label}). Type a prompt, paste/drop images for
+                  Vision VLMs, or click the mic to dictate locally.
                 </p>
               </div>
             ) : (
@@ -209,13 +472,34 @@ export function WorkspaceView() {
                 >
                   {msg.role === "user" ? (
                     <div
-                      className="max-w-[82%] rounded-2xl px-4 py-2.5 text-sm border"
+                      className="max-w-[82%] rounded-2xl px-4 py-2.5 text-sm border space-y-2"
                       style={{
                         backgroundColor: "var(--scylla-surface)",
                         borderColor: "var(--scylla-border)",
                       }}
                     >
-                      {msg.content}
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.attachments.map((img) => (
+                            <button
+                              key={img.id}
+                              onClick={() => setLightboxImage(img)}
+                              className="group relative rounded-lg overflow-hidden border border-white/15 cursor-zoom-in"
+                              title={`Inspect ${img.name}`}
+                            >
+                              <img
+                                src={img.dataUrl}
+                                alt={img.name}
+                                className="h-24 w-28 object-cover"
+                              />
+                              <span className="absolute bottom-0 inset-x-0 bg-black/70 text-[10px] font-mono px-1.5 py-0.5 truncate text-zinc-200">
+                                {img.name}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="whitespace-pre-wrap">{msg.content}</div>
                     </div>
                   ) : (
                     <div className="space-y-2.5">
@@ -239,6 +523,24 @@ export function WorkspaceView() {
                           >
                             {msg.tokensPerSec} tok/s
                           </span>
+                        )}
+                        {msg.content && !msg.streaming && (
+                          <button
+                            onClick={() => void handleToggleReadAloud(msg.id, msg.content)}
+                            title={speakingMsgId === msg.id ? "Stop reading" : "Read aloud locally"}
+                            className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] hover:bg-white/5 cursor-pointer transition"
+                            style={{ color: "var(--scylla-muted)" }}
+                          >
+                            {speakingMsgId === msg.id ? (
+                              <>
+                                <Square className="w-3 h-3 fill-current text-[#A688F3]" /> Stop
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="w-3 h-3" /> Read
+                              </>
+                            )}
+                          </button>
                         )}
                       </div>
 
@@ -474,10 +776,48 @@ export function WorkspaceView() {
               </div>
             )}
 
+            {/* Attached Vision Image Thumbnail Strip */}
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 pb-1">
+                {attachments.map((img) => (
+                  <div
+                    key={img.id}
+                    className="relative group rounded-lg overflow-hidden border border-[#205E73] bg-black/40 flex items-center gap-2 pr-2"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="w-11 h-11 object-cover shrink-0"
+                    />
+                    <div className="min-w-0 max-w-36">
+                      <div className="text-[11px] font-medium truncate">{img.name}</div>
+                      <div className="text-[10px] font-mono text-zinc-400">
+                        {formatBytesCompact(img.sizeBytes)}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((item) => item.id !== img.id))
+                      }
+                      title="Remove attachment"
+                      className="p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {attachError && (
+              <div className="text-[11px] font-mono text-amber-300 px-1">{attachError}</div>
+            )}
+
             <textarea
               rows={2}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onPaste={handlePaste}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -488,14 +828,71 @@ export function WorkspaceView() {
                 isMedia
                   ? `Describe the ${thread.mode} you want to generate locally...`
                   : thread.mode === "coding"
-                    ? "Ask Scylla to inspect files, refactor code, generate diffs, or run tests..."
-                    : "Message Scylla locally (Shift+Enter for new line)..."
+                    ? "Ask Scylla to inspect files, refactor code, drop/paste screenshots, or run tests..."
+                    : "Message Scylla locally — paste or drop images for Vision VLMs (Shift+Enter for new line)..."
               }
               className="w-full bg-transparent text-sm outline-none resize-none placeholder:text-zinc-500"
             />
 
             <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
+                {!isMedia && (
+                  <>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files) void ingestImageFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      onClick={() => imageInputRef.current?.click()}
+                      title="Attach image(s) for local Vision VLM (or drag-and-drop / Ctrl+V paste)"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer hover:bg-white/5"
+                      style={{
+                        borderColor:
+                          attachments.length > 0 ? "#2A89A0" : "var(--scylla-border)",
+                        color: attachments.length > 0 ? "#2A89A0" : "var(--scylla-muted)",
+                      }}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      {attachments.length > 0 ? `${attachments.length} img` : "Vision"}
+                    </button>
+
+                    <button
+                      onClick={() => void toggleQuickDictation()}
+                      disabled={transcribingMic}
+                      title="Push-to-talk dictation via local Whisper sidecar"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer ${
+                        dictating
+                          ? "bg-rose-500/20 border-rose-500/50 text-rose-300"
+                          : "hover:bg-white/5"
+                      }`}
+                      style={
+                        dictating
+                          ? undefined
+                          : {
+                              borderColor: "var(--scylla-border)",
+                              color: "var(--scylla-muted)",
+                            }
+                      }
+                    >
+                      {transcribingMic ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : dictating ? (
+                        <Square className="w-3 h-3 fill-current" />
+                      ) : (
+                        <Mic className="w-3.5 h-3.5" />
+                      )}
+                      {dictating ? "Stop Mic" : transcribingMic ? "STT..." : "Voice"}
+                    </button>
+                  </>
+                )}
+
                 <button
                   onClick={toggleThreadUncensored}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
@@ -555,7 +952,7 @@ export function WorkspaceView() {
               ) : (
                 <button
                   onClick={() => void handleSubmit()}
-                  disabled={generating || !prompt.trim()}
+                  disabled={generating || (!prompt.trim() && attachments.length === 0)}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
                   style={{
                     backgroundColor: "var(--scylla-accent)",
@@ -657,7 +1054,7 @@ export function WorkspaceView() {
                     style={{ color: "var(--scylla-muted)" }}
                   >
                     <span>{eligibility.estimated_speed_label}</span>
-                    {model.uncensored && <span className="text-[#9466F4]">Uncensored</span>}
+                    {model.uncensored && <span className="text-[#A688F3]">Uncensored</span>}
                   </div>
                 </button>
               ))}

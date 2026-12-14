@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { AudioStudioView } from "./components/AudioStudioView";
 import { ModelHubView } from "./components/ModelHubView";
 import { SettingsCustomizerView } from "./components/SettingsCustomizerView";
 import { Sidebar } from "./components/Sidebar";
@@ -25,6 +26,8 @@ export function App() {
       <main className="flex-1 min-w-0 h-full overflow-hidden">
         {activeNav === "hub" ? (
           <ModelHubView />
+        ) : activeNav === "audio" ? (
+          <AudioStudioView />
         ) : activeNav === "settings" ? (
           <SettingsCustomizerView />
         ) : (
