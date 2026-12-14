@@ -1,15 +1,18 @@
 import { useRef, useState } from "react";
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   Cpu,
+  Database,
   Download,
   Flame,
   FolderGit2,
   ImagePlus,
   Loader2,
   Mic,
+  Pin,
   Plug,
   Send,
   Sparkles,
@@ -29,6 +32,7 @@ import {
 import { useStudioStore } from "../stores/useStudioStore";
 import type { ExportFormat, ImageAttachment } from "../types/scylla";
 import { TierBadge } from "./ModelHubView";
+import { TelemetryHud } from "./TelemetryHud";
 
 export function WorkspaceView() {
   const {
@@ -37,16 +41,23 @@ export function WorkspaceView() {
     hardware,
     hfResults,
     mcpTools,
+    personas,
+    ragSources,
+    ragBusy,
     generating,
     activeStreamRequestId,
     theme,
+    setActiveNav,
     sendPrompt,
     stopGeneration,
     approveAgentStep,
     rejectAgentStep,
     setThreadWorkspacePath,
+    setThreadPersona,
     selectModelForActiveSession,
     toggleThreadUncensored,
+    toggleThreadRag,
+    indexActiveWorkspaceRag,
     exportActiveThread,
     transcribeAudioBlob,
     speakLocalText,
@@ -57,6 +68,7 @@ export function WorkspaceView() {
   const [steps, setSteps] = useState(24);
   const [expandedThink, setExpandedThink] = useState<Record<string, boolean>>({});
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [personaPickerOpen, setPersonaPickerOpen] = useState(false);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
 
   // Vision / multimodal attachments state
@@ -79,6 +91,9 @@ export function WorkspaceView() {
   const ttsPlayerRef = useRef<HTMLAudioElement | null>(null);
 
   const thread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
+  const activePersona = personas.find((p) => p.id === thread.personaId) ?? null;
+  const ragEnabled = thread.ragEnabled ?? true;
+  const totalRagChunks = ragSources.reduce((sum, src) => sum + src.chunkCount, 0);
   const allModels = [...CURATED_MODELS, ...hfResults];
   const categoryModels = rankBestForDevice(
     hardware,
@@ -353,10 +368,100 @@ export function WorkspaceView() {
               <Download className="w-3 h-3" /> .json
             </button>
 
+            {/* Persona Quick Switcher Pill */}
+            {!isMedia && (
+              <div className="relative">
+                <button
+                  onClick={() => {
+                    setPersonaPickerOpen((o) => !o);
+                    setModelPickerOpen(false);
+                  }}
+                  title="Switch active Persona / System Prompt preset for this thread"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer transition hover:bg-white/5"
+                  style={{
+                    backgroundColor: "var(--scylla-surface)",
+                    borderColor: activePersona ? "rgba(129, 98, 232, 0.45)" : "var(--scylla-border)",
+                  }}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#A688F3] shrink-0" />
+                  <span className="max-w-32 truncate">
+                    {activePersona?.name ?? "Default Prompt"}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+
+                {personaPickerOpen && (
+                  <div
+                    className="absolute right-0 mt-2 w-72 max-h-80 overflow-y-auto rounded-xl border shadow-2xl p-1.5 z-30 space-y-0.5"
+                    style={{
+                      backgroundColor: "var(--scylla-surface)",
+                      borderColor: "var(--scylla-border)",
+                    }}
+                  >
+                    <div className="px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider">
+                      <span style={{ color: "var(--scylla-muted)" }}>Thread Persona</span>
+                      <button
+                        onClick={() => {
+                          setPersonaPickerOpen(false);
+                          setActiveNav("settings");
+                        }}
+                        className="text-[#A688F3] hover:underline cursor-pointer normal-case"
+                      >
+                        Manage Presets
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setThreadPersona(null);
+                        setPersonaPickerOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/5 transition flex items-center justify-between text-xs cursor-pointer"
+                    >
+                      <span>Auto Default (Mode Prompt)</span>
+                      {!thread.personaId && <Check className="w-3.5 h-3.5 text-[#A688F3]" />}
+                    </button>
+                    {personas.map((preset) => (
+                      <button
+                        key={preset.id}
+                        onClick={() => {
+                          setThreadPersona(preset.id);
+                          setPersonaPickerOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-start justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium flex items-center gap-1.5">
+                            {preset.pinned && (
+                              <Pin className="w-3 h-3 text-[#A688F3] shrink-0" />
+                            )}
+                            <span className="truncate">{preset.name}</span>
+                          </div>
+                          {preset.description && (
+                            <div
+                              className="text-[10px] truncate"
+                              style={{ color: "var(--scylla-muted)" }}
+                            >
+                              {preset.description}
+                            </div>
+                          )}
+                        </div>
+                        {thread.personaId === preset.id && (
+                          <Check className="w-3.5 h-3.5 text-[#A688F3] shrink-0 mt-0.5" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Model Quick Switcher Pill */}
             <div className="relative">
               <button
-                onClick={() => setModelPickerOpen((o) => !o)}
+                onClick={() => {
+                  setModelPickerOpen((o) => !o);
+                  setPersonaPickerOpen(false);
+                }}
                 className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border cursor-pointer transition"
                 style={{
                   backgroundColor: "var(--scylla-surface)",
@@ -543,6 +648,27 @@ export function WorkspaceView() {
                           </button>
                         )}
                       </div>
+
+                      {/* Retrieved Local SQLite RAG Citations */}
+                      {msg.ragCitations && msg.ragCitations.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="text-[10px] font-mono uppercase inline-flex items-center gap-1"
+                            style={{ color: "var(--scylla-muted)" }}
+                          >
+                            <BookOpen className="w-3 h-3 text-[#2A89A0]" /> RAG Context:
+                          </span>
+                          {msg.ragCitations.map((cit, idx) => (
+                            <span
+                              key={`${cit.filePath}-${cit.startLine}-${idx}`}
+                              className="text-[10px] font-mono px-2 py-0.5 rounded-md border bg-[#0D4A4B]/25 border-[#2A89A0]/40 text-[#2A89A0]"
+                              title={`${cit.sourceName} · hybrid score ${cit.score.toFixed(2)}`}
+                            >
+                              {cit.filePath}:{cit.startLine}-{cit.endLine}
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Collapsible Thinking Trace */}
                       {msg.reasoning && (
@@ -905,6 +1031,21 @@ export function WorkspaceView() {
                   Uncensored {thread.uncensoredMode ? "ON" : "OFF"}
                 </button>
 
+                {!isMedia && (
+                  <button
+                    onClick={toggleThreadRag}
+                    title="Toggle local SQLite RAG chunk retrieval & context injection for this thread"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                      ragEnabled && ragSources.length > 0
+                        ? "bg-[#0D4A4B]/40 border-[#2A89A0]/50 text-[#2A89A0]"
+                        : "border-white/10 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    RAG {ragEnabled ? `ON${ragSources.length > 0 ? ` (${ragSources.length})` : ""}` : "OFF"}
+                  </button>
+                )}
+
                 {isAgentic &&
                   (editingWorkspace ? (
                     <input
@@ -981,6 +1122,55 @@ export function WorkspaceView() {
             borderColor: "var(--scylla-border)",
           }}
         >
+          {/* Live Hardware & GPU/VRAM Telemetry HUD */}
+          <TelemetryHud variant="compact" />
+
+          {/* Quick Local RAG Knowledge Card */}
+          {!isMedia && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span
+                  className="text-[11px] font-mono uppercase tracking-wider flex items-center gap-1.5"
+                  style={{ color: "var(--scylla-muted)" }}
+                >
+                  <Database className="w-3.5 h-3.5 text-[#2A89A0]" /> Local RAG
+                </span>
+                <button
+                  onClick={() => setActiveNav("settings")}
+                  className="text-[10px] font-mono text-[#A688F3] hover:underline cursor-pointer"
+                >
+                  Manage
+                </button>
+              </div>
+              <div
+                className="rounded-xl p-3 border space-y-2"
+                style={{
+                  backgroundColor: "var(--scylla-surface)",
+                  borderColor: "var(--scylla-border)",
+                }}
+              >
+                <div className="text-[11px] flex items-center justify-between">
+                  <span style={{ color: "var(--scylla-muted)" }}>Indexed in SQLite</span>
+                  <span className="font-mono text-[#2A89A0]">
+                    {ragSources.length} src · {totalRagChunks} chunks
+                  </span>
+                </div>
+                <button
+                  onClick={() => void indexActiveWorkspaceRag()}
+                  disabled={ragBusy}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-[#2A89A0]/40 bg-[#0D4A4B]/30 text-[#2A89A0] hover:bg-[#0D4A4B]/50 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+                >
+                  {ragBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <BookOpen className="w-3 h-3" />
+                  )}
+                  Index Active Workspace
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             <div
               className="text-[11px] font-mono uppercase tracking-wider flex items-center gap-1.5"

@@ -50,5 +50,16 @@
         "installMode": "currentUser"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "windows": {
+        "installMode": "passive"
+      },
+      "endpoints": [
+        "https://github.com/ish4ra/Scylla/releases/latest/download/latest-stable.json"
+      ]
+    }
   }
 }

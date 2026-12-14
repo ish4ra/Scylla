@@ -8,33 +8,44 @@ import {
 import { CURATED_MODELS } from "../lib/catalog";
 import { evaluateEligibility, rankBestForDevice } from "../lib/eligibility";
 import { searchHuggingFaceModels } from "../lib/huggingface";
+import { composeTurnSystemPrompt, ragHitsToCitations } from "../lib/rag";
 import {
   callMcpTool,
   cancelLocalChatStream,
   checkAppUpdates,
+  deletePersona,
+  deleteRagSource,
   deleteThreadFromDb,
   detectLocalRuntimes,
   downloadModelToLocal,
   exportThreadFromDb,
   getUpdaterConfig,
+  indexRagDocument,
+  indexRagWorkspace,
   inspectManagedSidecars,
+  installAppUpdate,
   isTauriDesktop,
   listInstalledModels,
   listMcpServers,
   listMcpServerTools,
+  listPersonas,
+  listRagSources,
   listenTauriEvent,
   listWorkspaceFiles,
   loadSessionState,
   previewWorkspaceFileDiff,
   provisionManagedSidecar,
   readWorkspaceFile,
+  relaunchApp,
   removeMcpServer,
   runComfyUiMedia,
   runLocalChatStream,
   runWorkspaceShellCommand,
+  sampleHardwareTelemetry,
   saveThreadToDb,
   scanDeviceHardware,
   searchConversations,
+  searchRagKnowledge,
   searchWorkspaceFiles,
   setAppSetting,
   setUpdateChannel,
@@ -45,8 +56,10 @@ import {
   startManagedWhisperServer,
   stopManagedSidecar,
   synthesizeLocalTts,
+  togglePersonaPin,
   transcribeLocalAudio,
   upsertMcpServer,
+  upsertPersona,
   writeWorkspaceFile,
 } from "../lib/tauriBridge";
 import { applyThemeCssVars } from "../lib/themes";
@@ -69,16 +82,22 @@ import type {
   McpToolInfo,
   ModelCategory,
   OpenAiToolCall,
+  PersonaPreset,
+  RagSearchHit,
+  RagSourceSummary,
   SidecarKind,
   SidecarProgressEvent,
   SidecarStatus,
   StreamChunkEvent,
   StudioMessage,
   StudioThread,
+  TelemetrySample,
   ThemeConfig,
   TranscriptHistoryItem,
   UpdateChannel,
   UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgressEvent,
   UpdaterConfigInfo,
 } from "../types/scylla";
 
@@ -100,6 +119,7 @@ interface PendingAgentContinuation {
   modelName: string;
   workspacePath: string;
   messages: ChatMessagePayload[];
+  temperature?: number;
   toolCall: OpenAiToolCall;
   iteration: number;
 }
@@ -108,6 +128,8 @@ interface StudioState {
   activeNav: NavSection;
   hardware: HardwareProfile;
   hardwareScanning: boolean;
+  telemetryHistory: TelemetrySample[];
+  tpsHistory: number[];
   runtimes: DetectedRuntime[];
   sidecars: SidecarStatus[];
   sidecarBusy: Partial<Record<SidecarKind, boolean>>;
@@ -123,6 +145,12 @@ interface StudioState {
   mcpTools: McpToolInfo[];
   mcpBusy: boolean;
   mcpError: string | null;
+  personas: PersonaPreset[];
+  personaError: string | null;
+  ragSources: RagSourceSummary[];
+  ragBusy: boolean;
+  ragError: string | null;
+  ragSearchHits: RagSearchHit[];
   threads: StudioThread[];
   activeThreadId: string;
   dbPath: string;
@@ -138,12 +166,16 @@ interface StudioState {
   updaterConfig: UpdaterConfigInfo | null;
   updateCheck: UpdateCheckResult | null;
   checkingUpdates: boolean;
+  updateInstalling: boolean;
+  updateProgress: UpdateProgressEvent | null;
+  updateInstallResult: UpdateInstallResult | null;
   updateError: string | null;
   theme: ThemeConfig;
 
   setActiveNav: (nav: NavSection) => void;
   bootstrap: () => Promise<void>;
   rescanHardware: () => Promise<void>;
+  pollHardwareTelemetry: () => Promise<void>;
   applySimulatedHardware: (profileKey: keyof typeof SIMULATION_PROFILES) => void;
   provisionSidecar: (kind: SidecarKind) => Promise<void>;
   launchLlamaWithModel: (model: CatalogModel) => Promise<void>;
@@ -162,7 +194,9 @@ interface StudioState {
   deleteThread: (id: string) => Promise<void>;
   setActiveThread: (id: string) => void;
   setThreadWorkspacePath: (path: string) => void;
+  setThreadPersona: (personaId: string | null) => void;
   toggleThreadUncensored: () => void;
+  toggleThreadRag: () => void;
   searchThreads: (query: string) => Promise<void>;
   exportActiveThread: (format: ExportFormat) => Promise<ExportedThread | null>;
   sendPrompt: (
@@ -189,11 +223,25 @@ interface StudioState {
     rate?: number;
   }) => Promise<LocalTtsResult | null>;
   sendTranscriptToChat: (text: string) => Promise<void>;
+  savePersona: (persona: PersonaPreset) => Promise<void>;
+  pinPersona: (personaId: string) => Promise<void>;
+  removePersona: (personaId: string) => Promise<void>;
+  indexActiveWorkspaceRag: (customPath?: string) => Promise<void>;
+  indexRagNoteOrFile: (params: {
+    name: string;
+    content: string;
+    kind?: string;
+    sourcePath?: string | null;
+  }) => Promise<void>;
+  removeRagSource: (sourceId: string) => Promise<void>;
+  queryRagKnowledge: (query: string) => Promise<void>;
   saveMcpServer: (server: McpServerConfig) => Promise<void>;
   deleteMcpServer: (serverId: string) => Promise<void>;
   discoverMcpTools: (server?: McpServerConfig) => Promise<void>;
   changeUpdateChannel: (channel: UpdateChannel) => Promise<void>;
   checkForAppUpdates: () => Promise<void>;
+  installSelectedUpdate: () => Promise<void>;
+  relaunchAfterUpdate: () => Promise<void>;
   updateTheme: (patch: Partial<ThemeConfig>) => void;
 }
 
@@ -225,6 +273,8 @@ const INITIAL_THREADS: StudioThread[] = [
     modelId: "qwen2.5-coder-7b-abliterated",
     uncensoredMode: true,
     workspacePath: "~/projects/scylla",
+    personaId: "persona-scylla-unfiltered",
+    ragEnabled: true,
     updatedAt: Date.now() - 120_000,
     messages: [
       {
@@ -232,19 +282,19 @@ const INITIAL_THREADS: StudioThread[] = [
         role: "assistant",
         modelName: "Qwen 2.5 Coder 7B Abliterated",
         reasoning:
-          "Scanned local hardware profile -> auto-selected best-fit uncensored coding weights and armed SQLite FTS5 persistence, Vision attachments, Whisper Voice Studio, and MCP tool bridge.",
+          "Scanned local hardware profile -> armed native Tauri v2 in-app updater, SQLite RAG embeddings index, custom Persona presets, live GPU/VRAM telemetry HUD, Vision attachments, Whisper Voice Studio, and MCP tool bridge.",
         content:
-          "Scylla Studio **v0.3.0-beta.1** is ready. Conversations persist locally in `~/.scylla/scylla.db` with instant FTS5 search & export, drag-and-drop/paste images for local VLMs (`Qwen2.5-VL`, `Pixtral`, `Gemma 3`), and record/transcribe locally in **Audio Studio**.",
+          "Scylla Studio **Phase 4** is ready. Conversations, Persona presets, and local RAG embeddings persist in `~/.scylla/scylla.db`, live CPU/RAM/GPU/VRAM + tok/s telemetry streams in the Inspector, and native signed in-app updates support distinct `stable` & `beta` channels.",
         createdAt: Date.now() - 120_000,
         agentSteps: [
           {
             id: "step-init-1",
             tool: "list_dir",
-            title: "SQLite Persistence, Vision VLM & Voice Studio Armed",
+            title: "Phase 4 Local RAG, Personas, Telemetry HUD & Native Updater Armed",
             target: "~/projects/scylla",
             status: "completed",
             output:
-              "Local SQLite (~/.scylla/scylla.db), multimodal base64 image payloads, Whisper STT + local TTS, and stable/beta updater channels ready.",
+              "SQLite RAG index, switchable Persona presets, live Hardware/VRAM sparklines, and native Tauri v2 in-app updater ready.",
           },
         ],
       },
@@ -299,6 +349,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
     modelName: string;
     workspacePath: string;
     messages: ChatMessagePayload[];
+    temperature?: number;
     allowTools: boolean;
     iteration: number;
   }): Promise<void> => {
@@ -309,6 +360,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       modelName,
       workspacePath,
       messages,
+      temperature,
       allowTools,
       iteration,
     } = params;
@@ -341,6 +393,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       endpoint,
       model: modelName,
       messages,
+      temperature,
       tools,
       requestId: reqId,
     });
@@ -533,6 +586,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       modelName,
       workspacePath,
       messages: nextHistory,
+      temperature,
       allowTools,
       iteration: iteration + 1,
     });
@@ -542,6 +596,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
     activeNav: "hub",
     hardware: SIMULATION_PROFILES["win-gtx1650s"],
     hardwareScanning: false,
+    telemetryHistory: [],
+    tpsHistory: [],
     runtimes: [],
     sidecars: [],
     sidecarBusy: {},
@@ -557,6 +613,12 @@ export const useStudioStore = create<StudioState>((set, get) => {
     mcpTools: [],
     mcpBusy: false,
     mcpError: null,
+    personas: [],
+    personaError: null,
+    ragSources: [],
+    ragBusy: false,
+    ragError: null,
+    ragSearchHits: [],
     threads: INITIAL_THREADS,
     activeThreadId: INITIAL_THREADS[0].id,
     dbPath: "~/.scylla/scylla.db",
@@ -572,6 +634,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
     updaterConfig: null,
     updateCheck: null,
     checkingUpdates: false,
+    updateInstalling: false,
+    updateProgress: null,
+    updateInstallResult: null,
     updateError: null,
     theme: initialTheme,
 
@@ -584,7 +649,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
         nav === "image" ||
         nav === "video"
       ) {
-        const { threads, activeThreadId, hardware } = get();
+        const { threads, activeThreadId, hardware, personas } = get();
         const current = threads.find((t) => t.id === activeThreadId);
         if (!current || current.mode !== nav) {
           const existing = threads.find((t) => t.mode === nav);
@@ -593,6 +658,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             void setAppSetting("active_thread_id", existing.id);
           } else {
             const best = pickBestModelForMode(hardware, nav, true);
+            const defaultPersona = personas.find((p) => p.pinned) ?? personas[0];
             const newThread: StudioThread = {
               id: `thread-${nav}-${Date.now()}`,
               title: `${nav.charAt(0).toUpperCase() + nav.slice(1)} Studio`,
@@ -600,6 +666,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
               modelId: best.id,
               uncensoredMode: true,
               workspacePath: "~/workspace",
+              personaId: defaultPersona?.id ?? null,
+              ragEnabled: true,
               messages: [],
               createdAt: Date.now(),
               updatedAt: Date.now(),
@@ -638,54 +706,80 @@ export const useStudioStore = create<StudioState>((set, get) => {
           }));
         });
 
+        void listenTauriEvent<UpdateProgressEvent>("scylla://update-progress", (evt) => {
+          set({ updateProgress: evt });
+        });
+
         void listenTauriEvent<StreamChunkEvent>("scylla://chat-stream", (evt) => {
-          set((s) => ({
-            threads: s.threads.map((t) => ({
-              ...t,
-              messages: t.messages.map((m) => {
-                if (m.requestId !== evt.request_id) return m;
-                if (evt.kind === "token") {
-                  return {
-                    ...m,
-                    content: m.content + evt.delta,
-                    tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
-                    elapsedMs: evt.elapsed_ms,
-                  };
-                }
-                if (evt.kind === "reasoning") {
-                  return {
-                    ...m,
-                    reasoning: (m.reasoning ?? "") + evt.delta,
-                    tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
-                    elapsedMs: evt.elapsed_ms,
-                  };
-                }
-                if (evt.kind === "done") {
-                  return {
-                    ...m,
-                    streaming: false,
-                    tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
-                    elapsedMs: evt.elapsed_ms,
-                  };
-                }
-                return m;
-              }),
-            })),
-          }));
+          set((s) => {
+            const nextTps =
+              typeof evt.tokens_per_sec === "number" && evt.tokens_per_sec > 0
+                ? [...s.tpsHistory, evt.tokens_per_sec].slice(-24)
+                : s.tpsHistory;
+            return {
+              tpsHistory: nextTps,
+              threads: s.threads.map((t) => ({
+                ...t,
+                messages: t.messages.map((m) => {
+                  if (m.requestId !== evt.request_id) return m;
+                  if (evt.kind === "token") {
+                    return {
+                      ...m,
+                      content: m.content + evt.delta,
+                      tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
+                      elapsedMs: evt.elapsed_ms,
+                    };
+                  }
+                  if (evt.kind === "reasoning") {
+                    return {
+                      ...m,
+                      reasoning: (m.reasoning ?? "") + evt.delta,
+                      tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
+                      elapsedMs: evt.elapsed_ms,
+                    };
+                  }
+                  if (evt.kind === "done") {
+                    return {
+                      ...m,
+                      streaming: false,
+                      tokensPerSec: evt.tokens_per_sec ?? m.tokensPerSec,
+                      elapsedMs: evt.elapsed_ms,
+                    };
+                  }
+                  return m;
+                }),
+              })),
+            };
+          });
         });
       }
 
       try {
         const hw = await scanDeviceHardware();
-        const [runtimes, installed, sidecars, mcpServers, sessionSnap, updaterConfig] =
-          await Promise.all([
-            detectLocalRuntimes(),
-            listInstalledModels(),
-            inspectManagedSidecars(hw),
-            listMcpServers(),
-            loadSessionState(),
-            getUpdaterConfig(),
-          ]);
+        const [
+          runtimes,
+          installed,
+          sidecars,
+          mcpServers,
+          sessionSnap,
+          updaterConfig,
+          ragSources,
+          initialTelemetry,
+        ] = await Promise.all([
+          detectLocalRuntimes(),
+          listInstalledModels(),
+          inspectManagedSidecars(hw),
+          listMcpServers(),
+          loadSessionState(),
+          getUpdaterConfig(),
+          listRagSources(),
+          sampleHardwareTelemetry(hw),
+        ]);
+
+        const personas =
+          sessionSnap.personas && sessionSnap.personas.length > 0
+            ? sessionSnap.personas
+            : await listPersonas();
 
         let restoredThreads = sessionSnap.threads;
         if (restoredThreads.length === 0) {
@@ -700,10 +794,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
         set({
           hardware: hw,
+          telemetryHistory: [initialTelemetry],
           runtimes,
           installedModels: installed,
           sidecars,
           mcpServers,
+          personas,
+          ragSources,
           threads: restoredThreads,
           activeThreadId: restoredActiveId,
           dbPath: sessionSnap.dbPath,
@@ -718,24 +815,38 @@ export const useStudioStore = create<StudioState>((set, get) => {
     rescanHardware: async () => {
       set({ hardwareScanning: true });
       const hw = await scanDeviceHardware();
-      const [runtimes, installed, sidecars] = await Promise.all([
+      const [runtimes, installed, sidecars, sample] = await Promise.all([
         detectLocalRuntimes(),
         listInstalledModels(),
         inspectManagedSidecars(hw),
+        sampleHardwareTelemetry(hw),
       ]);
-      set({
+      set((s) => ({
         hardware: hw,
+        telemetryHistory: [...s.telemetryHistory, sample].slice(-24),
         runtimes,
         installedModels: installed,
         sidecars,
         hardwareScanning: false,
-      });
+      }));
+    },
+
+    pollHardwareTelemetry: async () => {
+      try {
+        const sample = await sampleHardwareTelemetry(get().hardware);
+        set((s) => ({
+          telemetryHistory: [...s.telemetryHistory, sample].slice(-24),
+        }));
+      } catch {
+        // ignore transient polling errors
+      }
     },
 
     applySimulatedHardware: (profileKey) => {
       const hw = SIMULATION_PROFILES[profileKey];
-      set({ hardware: hw });
+      set({ hardware: hw, telemetryHistory: [] });
       void inspectManagedSidecars(hw).then((sidecars) => set({ sidecars }));
+      void sampleHardwareTelemetry(hw).then((sample) => set({ telemetryHistory: [sample] }));
     },
 
     provisionSidecar: async (kind) => {
@@ -1005,7 +1116,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
     },
 
     createThread: (mode) => {
-      const best = pickBestModelForMode(get().hardware, mode, true);
+      const { hardware, personas } = get();
+      const best = pickBestModelForMode(hardware, mode, true);
+      const defaultPersona = personas.find((p) => p.pinned) ?? personas[0];
       const created: StudioThread = {
         id: `thread-${mode}-${Date.now()}`,
         title: `New ${mode.charAt(0).toUpperCase() + mode.slice(1)} Session`,
@@ -1013,6 +1126,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
         modelId: best.id,
         uncensoredMode: true,
         workspacePath: "~/workspace",
+        personaId: defaultPersona?.id ?? null,
+        ragEnabled: true,
         messages: [],
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -1028,10 +1143,11 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     deleteThread: async (id) => {
       await deleteThreadFromDb(id);
-      const { threads, activeThreadId, hardware } = get();
+      const { threads, activeThreadId, hardware, personas } = get();
       const remaining = threads.filter((t) => t.id !== id);
       if (remaining.length === 0) {
         const best = pickBestModelForMode(hardware, "chat", true);
+        const defaultPersona = personas.find((p) => p.pinned) ?? personas[0];
         const fresh: StudioThread = {
           id: `thread-chat-${Date.now()}`,
           title: "New Chat Session",
@@ -1039,6 +1155,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
           modelId: best.id,
           uncensoredMode: true,
           workspacePath: "~/workspace",
+          personaId: defaultPersona?.id ?? null,
+          ragEnabled: true,
           messages: [],
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -1071,6 +1189,16 @@ export const useStudioStore = create<StudioState>((set, get) => {
       persistThread(activeThreadId);
     },
 
+    setThreadPersona: (personaId) => {
+      const { activeThreadId, threads } = get();
+      set({
+        threads: threads.map((t) =>
+          t.id === activeThreadId ? { ...t, personaId, updatedAt: Date.now() } : t
+        ),
+      });
+      persistThread(activeThreadId);
+    },
+
     toggleThreadUncensored: () => {
       const { threads, activeThreadId, hardware } = get();
       const active = threads.find((t) => t.id === activeThreadId);
@@ -1081,6 +1209,18 @@ export const useStudioStore = create<StudioState>((set, get) => {
         threads: threads.map((t) =>
           t.id === activeThreadId
             ? { ...t, uncensoredMode: nextUncensored, modelId: best.id, updatedAt: Date.now() }
+            : t
+        ),
+      });
+      persistThread(activeThreadId);
+    },
+
+    toggleThreadRag: () => {
+      const { threads, activeThreadId } = get();
+      set({
+        threads: threads.map((t) =>
+          t.id === activeThreadId
+            ? { ...t, ragEnabled: !(t.ragEnabled ?? true), updatedAt: Date.now() }
             : t
         ),
       });
@@ -1120,7 +1260,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const attachments = opts?.attachments ?? [];
       if (!trimmed && attachments.length === 0) return;
 
-      const { threads, activeThreadId, runtimes, hfResults, hardware } = get();
+      const { threads, activeThreadId, runtimes, hfResults, hardware, personas, ragSources } =
+        get();
       const active = threads.find((t) => t.id === activeThreadId);
       if (!active) return;
 
@@ -1128,6 +1269,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
       const model =
         allModels.find((m) => m.id === active.modelId) ??
         pickBestModelForMode(hardware, active.mode, active.uncensoredMode);
+      const activePersona = personas.find((p) => p.id === active.personaId) ?? null;
 
       const displayPrompt =
         trimmed ||
@@ -1229,7 +1371,18 @@ export const useStudioStore = create<StudioState>((set, get) => {
         return;
       }
 
-      // Live local OpenAI-compatible SSE streaming + VLM multimodal payload + agent tool loop
+      // Retrieve local SQLite RAG chunks when enabled and sources are indexed
+      let ragHits: RagSearchHit[] = [];
+      if ((active.ragEnabled ?? true) && ragSources.length > 0 && trimmed.length >= 2) {
+        try {
+          ragHits = await searchRagKnowledge(displayPrompt, 4);
+        } catch {
+          ragHits = [];
+        }
+      }
+      const ragCitations = ragHits.length > 0 ? ragHitsToCitations(ragHits) : undefined;
+
+      // Live local OpenAI-compatible SSE streaming + VLM multimodal payload + Persona + RAG + agent tool loop
       const onlineLlm = runtimes.find((r) => r.kind === "llm" && r.online);
       const allowTools = active.mode === "coding" || active.mode === "agentic";
       const assistantMsgId = `a-${Date.now()}`;
@@ -1240,6 +1393,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
           role: "assistant",
           modelName: onlineLlm.loaded_models[0] ?? model.name,
           content: "",
+          ragCitations,
           createdAt: Date.now(),
           streaming: true,
         };
@@ -1252,13 +1406,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
           ),
         }));
 
-        const systemPrompt = active.uncensoredMode
-          ? allowTools
-            ? `You are Scylla, a direct, unfiltered local AI coding & autonomous agent running privately on the user's machine. Active workspace: ${active.workspacePath}. Use the provided workspace and MCP tools when helpful. Never invent file contents without reading them first.`
-            : "You are Scylla, a direct, unfiltered local AI assistant running privately on the user's machine. Answer accurately without preachy refusals."
-          : allowTools
-            ? `You are Scylla, a helpful local AI engineering agent. Active workspace: ${active.workspacePath}. Use workspace tools carefully and inspect files before editing.`
-            : "You are Scylla, a helpful local AI engineering assistant.";
+        const systemPrompt = composeTurnSystemPrompt({
+          persona: activePersona,
+          uncensoredMode: active.uncensoredMode,
+          allowTools,
+          workspacePath: active.workspacePath,
+          ragHits,
+        });
 
         const protocolHistory: ChatMessagePayload[] = [
           { role: "system", content: systemPrompt },
@@ -1279,6 +1433,7 @@ export const useStudioStore = create<StudioState>((set, get) => {
             modelName: onlineLlm.loaded_models[0] ?? model.filename,
             workspacePath: active.workspacePath,
             messages: protocolHistory,
+            temperature: activePersona?.temperature,
             allowTools,
             iteration: 0,
           });
@@ -1303,16 +1458,23 @@ export const useStudioStore = create<StudioState>((set, get) => {
         attachments.length > 0
           ? `\n\n_Prepared OpenAI base64 multimodal payload with ${attachments.length} image(s) (${attachments.map((a) => a.name).join(", ")}) for local VLMs such as **Qwen2.5-VL 7B**, **Pixtral 12B**, or **Gemma 3 Vision**._`
           : "";
+      const ragNote =
+        ragHits.length > 0
+          ? `\n\n_Retrieved ${ragHits.length} local SQLite RAG chunk(s) (${ragHits.map((h) => `\`${h.filePath}:${h.startLine}-${h.endLine}\``).join(", ")}) ready for context injection._`
+          : "";
+      const personaLabel = activePersona ? ` · Persona: ${activePersona.name}` : "";
       const assistantMsg: StudioMessage = {
         id: assistantMsgId,
         role: "assistant",
         modelName: model.name,
-        reasoning: `Active profile: ${hardware.gpus[0]?.name ?? hardware.cpu_brand} (${hardware.primary_vram_gb} GB VRAM / ${hardware.total_ram_gb} GB RAM) · Backend: ${hardware.recommended_backend.toUpperCase()} · Model: ${model.filename}${attachments.length > 0 ? ` · Vision attachments: ${attachments.length}` : ""}`,
+        ragCitations,
+        reasoning: `Active profile: ${hardware.gpus[0]?.name ?? hardware.cpu_brand} (${hardware.primary_vram_gb} GB VRAM / ${hardware.total_ram_gb} GB RAM) · Backend: ${hardware.recommended_backend.toUpperCase()} · Model: ${model.filename}${personaLabel}${ragHits.length > 0 ? ` · RAG chunks: ${ragHits.length}` : ""}${attachments.length > 0 ? ` · Vision attachments: ${attachments.length}` : ""}`,
         content:
           (allowTools
             ? `Ready to execute **${model.name}** with live SSE streaming & real workspace tools against \`${active.workspacePath}\`. Provision **llama-server** (or **MLX** on Apple Silicon) in **Customize** and load **${model.filename}** from **Model Hub** to run live edits & terminal commands.`
             : `Prompt queued for **${model.name}** (${model.uncensored ? "Uncensored / Abliterated" : "Standard"}). Provision **llama-server** / **MLX** in **Customize** (or start Ollama / LM Studio) to stream tokens 100% locally.`) +
-          visionNote,
+          visionNote +
+          ragNote,
         createdAt: Date.now(),
         agentSteps: allowTools
           ? [
@@ -1610,8 +1772,109 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
     },
 
+    savePersona: async (persona) => {
+      set({ personaError: null });
+      try {
+        const list = await upsertPersona(persona);
+        set({ personas: list });
+      } catch (err) {
+        set({ personaError: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    pinPersona: async (personaId) => {
+      set({ personaError: null });
+      try {
+        const list = await togglePersonaPin(personaId);
+        set({ personas: list });
+      } catch (err) {
+        set({ personaError: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    removePersona: async (personaId) => {
+      set({ personaError: null });
+      try {
+        const list = await deletePersona(personaId);
+        set((s) => ({
+          personas: list,
+          threads: s.threads.map((t) => (t.personaId === personaId ? { ...t, personaId: null } : t)),
+        }));
+      } catch (err) {
+        set({ personaError: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    indexActiveWorkspaceRag: async (customPath) => {
+      const active = get().threads.find((t) => t.id === get().activeThreadId);
+      const targetPath = (customPath ?? active?.workspacePath ?? "").trim();
+      if (!targetPath) {
+        set({ ragError: "Specify a workspace folder path to index." });
+        return;
+      }
+      set({ ragBusy: true, ragError: null });
+      try {
+        await indexRagWorkspace(targetPath);
+        const sources = await listRagSources();
+        set({ ragSources: sources, ragBusy: false });
+      } catch (err) {
+        set({
+          ragBusy: false,
+          ragError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    indexRagNoteOrFile: async (params) => {
+      set({ ragBusy: true, ragError: null });
+      try {
+        await indexRagDocument(params);
+        const sources = await listRagSources();
+        set({ ragSources: sources, ragBusy: false });
+      } catch (err) {
+        set({
+          ragBusy: false,
+          ragError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    removeRagSource: async (sourceId) => {
+      set({ ragBusy: true, ragError: null });
+      try {
+        const sources = await deleteRagSource(sourceId);
+        set((s) => ({
+          ragSources: sources,
+          ragSearchHits: s.ragSearchHits.filter((h) => h.sourceId !== sourceId),
+          ragBusy: false,
+        }));
+      } catch (err) {
+        set({
+          ragBusy: false,
+          ragError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    queryRagKnowledge: async (query) => {
+      if (!query.trim()) {
+        set({ ragSearchHits: [], ragError: null });
+        return;
+      }
+      set({ ragBusy: true, ragError: null });
+      try {
+        const hits = await searchRagKnowledge(query, 6);
+        set({ ragSearchHits: hits, ragBusy: false });
+      } catch (err) {
+        set({
+          ragBusy: false,
+          ragError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
     changeUpdateChannel: async (channel) => {
-      set({ updateError: null });
+      set({ updateError: null, updateProgress: null, updateInstallResult: null });
       try {
         const cfg = await setUpdateChannel(channel);
         set({ updaterConfig: cfg, updateCheck: null });
@@ -1631,6 +1894,49 @@ export const useStudioStore = create<StudioState>((set, get) => {
           checkingUpdates: false,
           updateError: err instanceof Error ? err.message : String(err),
         });
+      }
+    },
+
+    installSelectedUpdate: async () => {
+      const channel = get().updaterConfig?.channel ?? "beta";
+      set({
+        updateInstalling: true,
+        updateError: null,
+        updateInstallResult: null,
+        updateProgress: {
+          stage: "checking",
+          version: get().updateCheck?.latestVersion ?? "latest",
+          downloaded: 0,
+          total: null,
+          percent: 5,
+          detail: `Preparing signed ${channel} update...`,
+        },
+      });
+      try {
+        const result = await installAppUpdate(channel);
+        set({
+          updateInstalling: false,
+          updateInstallResult: result,
+        });
+        if (result.installed && result.needsRelaunch) {
+          setTimeout(() => {
+            void relaunchApp();
+          }, 1200);
+        }
+      } catch (err) {
+        set({
+          updateInstalling: false,
+          updateProgress: null,
+          updateError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    relaunchAfterUpdate: async () => {
+      try {
+        await relaunchApp();
+      } catch (err) {
+        set({ updateError: err instanceof Error ? err.message : String(err) });
       }
     },
 

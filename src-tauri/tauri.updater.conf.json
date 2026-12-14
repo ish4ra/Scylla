@@ -5,13 +5,12 @@
   },
   "plugins": {
     "updater": {
-      "active": true,
+      "pubkey": "",
       "windows": {
         "installMode": "passive"
       },
       "endpoints": [
-        "https://github.com/ish4ra/Scylla/releases/latest/download/latest-stable.json",
-        "https://github.com/ish4ra/Scylla/releases/download/beta/latest-beta.json"
+        "https://github.com/ish4ra/Scylla/releases/latest/download/latest-stable.json"
       ]
     }
   }

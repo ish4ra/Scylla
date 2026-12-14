@@ -243,6 +243,14 @@ export interface AgentActionStep {
   mcpToolName?: string;
 }
 
+export interface RagCitation {
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  score: number;
+  sourceName: string;
+}
+
 export interface StudioMessage {
   id: string;
   role: "user" | "assistant" | "system";
@@ -256,6 +264,7 @@ export interface StudioMessage {
   requestId?: string;
   agentSteps?: AgentActionStep[];
   attachments?: ImageAttachment[];
+  ragCitations?: RagCitation[];
   audioMeta?: {
     engine?: string;
     language?: string | null;
@@ -273,6 +282,64 @@ export interface StudioMessage {
   };
 }
 
+export interface PersonaPreset {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  temperature: number;
+  pinned: boolean;
+  isBuiltin: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RagSourceSummary {
+  id: string;
+  name: string;
+  kind: string;
+  sourcePath: string | null;
+  chunkCount: number;
+  embeddingModel: string;
+  updatedAt: number;
+}
+
+export interface RagSearchHit {
+  chunkId: string;
+  sourceId: string;
+  sourceName: string;
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  content: string;
+  score: number;
+  vectorScore: number;
+  lexicalScore: number;
+}
+
+export interface RagIndexResult {
+  source: RagSourceSummary;
+  filesIndexed: number;
+  chunksIndexed: number;
+  elapsedMs: number;
+}
+
+export interface TelemetrySample {
+  timestampMs: number;
+  cpuUsagePct: number;
+  ramUsedGb: number;
+  ramTotalGb: number;
+  ramUsagePct: number;
+  gpuName: string | null;
+  gpuUsagePct: number | null;
+  vramUsedGb: number | null;
+  vramTotalGb: number | null;
+  vramUsagePct: number | null;
+  gpuTempC: number | null;
+  isUnifiedMemory: boolean;
+  backend: string;
+}
+
 export interface StudioThread {
   id: string;
   title: string;
@@ -280,6 +347,8 @@ export interface StudioThread {
   modelId: string;
   uncensoredMode: boolean;
   workspacePath: string;
+  personaId?: string | null;
+  ragEnabled?: boolean;
   messages: StudioMessage[];
   updatedAt: number;
   createdAt?: number;
@@ -297,6 +366,7 @@ export interface ConversationSearchHit {
 
 export interface SessionSnapshot {
   threads: StudioThread[];
+  personas: PersonaPreset[];
   activeThreadId: string | null;
   updateChannel: UpdateChannel;
   dbPath: string;
@@ -344,6 +414,24 @@ export interface UpdaterConfigInfo {
   betaEndpoint: string;
   platformTarget: string;
   signingConfigured: boolean;
+  inAppInstallReady: boolean;
+  detail: string;
+}
+
+export interface UpdateProgressEvent {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "ready" | string;
+  version: string;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  detail: string;
+}
+
+export interface UpdateInstallResult {
+  installed: boolean;
+  version: string;
+  channel: UpdateChannel;
+  needsRelaunch: boolean;
   detail: string;
 }
 
