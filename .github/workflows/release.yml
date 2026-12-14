@@ -68,11 +68,18 @@ jobs:
           SCYLLA_UPDATER_PUBKEY: ${{ vars.SCYLLA_UPDATER_PUBKEY }}
         shell: bash
         run: |
+          BUNDLES="${{ matrix.bundles }}"
+          APP_VER="$(node -p "require('./package.json').version")"
+          # Windows WiX MSI rejects alphabetic prerelease labels (e.g. -beta.1); ship NSIS for prereleases and NSIS+MSI for stable
+          if [[ "${RUNNER_OS}" == "Windows" && "${APP_VER}" == *-* ]]; then
+            BUNDLES="nsis"
+            echo "Prerelease version (${APP_VER}) on Windows — using NSIS bundle (WiX MSI requires numeric-only version)."
+          fi
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "Signing key detected — building with Tauri v2 updater artifacts enabled."
-            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
+            npx tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}" --config src-tauri/tauri.updater.conf.json
           else
-            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+            npx tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
           fi
 
       - name: Stage macOS artifacts & SHA-256 checksums
@@ -92,7 +99,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" release-assets/
-          Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" release-assets/
+          Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue | Copy-Item -Destination release-assets/
           Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.sig" -ErrorAction SilentlyContinue | Copy-Item -Destination release-assets/
           $files = Get-ChildItem -File release-assets
           $lines = foreach ($f in $files) {
