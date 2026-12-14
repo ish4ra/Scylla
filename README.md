@@ -21,9 +21,7 @@
   </tr>
 </table>
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Why Scylla
 
@@ -40,9 +38,7 @@ Scylla collapses the entire local LLM &amp; multimodal AI workflow into a single
 | **Sandboxed Coding Agent + MCP** | Multi-turn local agent loop with canonical path-jailed workspace tools, real unified diff **Approve / Reject** gates, 60-second guarded shell execution, and a persistent JSON-RPC 2.0 **Model Context Protocol (MCP)** client (`stdio` &amp; `HTTP`). |
 | **Zero-Node-Graph Media Studio** | Generates images &amp; videos through headless `ComfyUI` workflows (with automatic `--lowvram` offloading on 4–6 GB GPUs) and renders outputs directly inside the conversation stream. |
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Architecture &amp; Live Signal Topology
 
@@ -64,9 +60,7 @@ Scylla separates its headless-testable Rust engine (`src-tauri/crates/scylla-cor
 └── mcp_servers.json          # Persistent MCP server registry (stdio & Streamable HTTP)
 ```
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Auto-Managed Sidecar Runtimes
 
@@ -93,9 +87,7 @@ Managed by [`sidecars.rs`](src-tauri/crates/scylla-core/src/sidecars.rs) via a t
 ### 4. Auto-Detection of Existing Local Engines
 Already running **Ollama** (`:11434`), **LM Studio** (`:1234`), external **llama.cpp** (`:8080`), or **ComfyUI** (`:8188`)? Scylla detects them automatically on startup alongside its built-in managed runtimes.
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Hardware Eligibility Engine
 
@@ -111,9 +103,7 @@ Every model in both the curated catalog and live HuggingFace search results is s
   - **Shape (Playable):** Fits via automatic **Hybrid GPU + System RAM offload** (computes exact `-ngl` layer count) or `--lowvram` diffusion offload — calibrated specifically so real-world machines like **4 GB VRAM + 32 GB RAM** Windows PCs and **M1 16 GB** Macs know exactly what runs smoothly vs. playable.
   - **Too Heavy:** Clearly flagged before downloading so you never waste bandwidth on weights your device cannot hold.
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Live SSE Streaming &amp; Uncensored Tool Calling
 
@@ -124,9 +114,7 @@ Powered by [`engine.rs`](src-tauri/crates/scylla-core/src/engine.rs):
 - **Mid-Stream Cancellation (`StreamCancelRegistry`):** Clicking **Stop** triggers an atomic cancellation flag keyed by `request_id`, halting token streaming immediately.
 - **Dual Tool-Call Extraction:** Assembles incremental OpenAI `delta.tool_calls` fragments **and** automatically extracts Hermes 3 / Qwen inline XML `<tool_call>{"name": "...", "arguments": {...}}</tool_call>` blocks when uncensored local models emit XML tool tags.
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Workspace Agent Loop &amp; MCP Client
 
@@ -169,9 +157,7 @@ Add servers directly inside **Customize → MCP Tool Servers** (persisted to `~/
 
 Click **Discover Tools** to probe `tools/list` live; discovered tools are automatically merged into the agent's OpenAI tool schema as `mcp__<server_id>__<tool_name>` and gated behind interactive approval cards.
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Scylla Aurora Design System
 
@@ -193,9 +179,7 @@ Scylla ships in **Stealth Monochrome** (`#0C0D10` canvas, `#15171C` surface, `#E
 
 > Original brand masters are preserved byte-for-byte in [`assets/brand/`](assets/brand/MANIFEST.json) with SHA-256 verification. Previous v1 purple ribbon icons are archived in [`assets/brand/archive-purple-v1/`](assets/brand/archive-purple-v1/MANIFEST.json).
 
-<p align="center">
-  <img src="assets/readme/aurora-divider.svg" width="100%" alt="" />
-</p>
+---
 
 ## Development &amp; Build Guide
 
