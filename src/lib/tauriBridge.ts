@@ -14,6 +14,10 @@ import type {
   McpToolCallResult,
   McpToolInfo,
   OpenAiToolCall,
+  PersonaPreset,
+  RagIndexResult,
+  RagSearchHit,
+  RagSourceSummary,
   SearchMatch,
   SessionSnapshot,
   ShellRunResult,
@@ -22,8 +26,11 @@ import type {
   SidecarStatus,
   StreamChunkEvent,
   StudioThread,
+  TelemetrySample,
   UpdateChannel,
   UpdateCheckResult,
+  UpdateInstallResult,
+  UpdateProgressEvent,
   UpdaterConfigInfo,
   WorkspaceEntry,
 } from "../types/scylla";
@@ -37,6 +44,8 @@ declare global {
 export const APP_VERSION_FALLBACK = "0.3.0-beta.1";
 const PREVIEW_THREADS_KEY = "scylla.threads.preview.v3";
 const PREVIEW_SETTINGS_KEY = "scylla.settings.preview.v3";
+const PREVIEW_PERSONAS_KEY = "scylla.personas.preview.v4";
+const PREVIEW_RAG_KEY = "scylla.rag.preview.v4";
 
 export function isTauriDesktop(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
@@ -514,6 +523,7 @@ export async function loadSessionState(): Promise<SessionSnapshot> {
   const settings = loadPreviewSettings();
   return {
     threads: loadPreviewThreads(),
+    personas: loadPreviewPersonas(),
     activeThreadId: settings.active_thread_id ?? null,
     updateChannel: settings.update_channel === "stable" ? "stable" : "beta",
     dbPath: "~/.scylla/scylla.db (browser preview)",
@@ -626,7 +636,7 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
   }
 }
 
-// ── Safe Tauri v2 Channel-Aware Updater ─────────────────────────────────────
+// ── Native Tauri v2 Channel-Aware In-App Updater ────────────────────────────
 
 export async function getUpdaterConfig(): Promise<UpdaterConfigInfo> {
   if (isTauriDesktop()) {
@@ -641,7 +651,9 @@ export async function getUpdaterConfig(): Promise<UpdaterConfigInfo> {
     betaEndpoint: "https://github.com/ish4ra/Scylla/releases/download/beta/latest-beta.json",
     platformTarget: "windows-x86_64",
     signingConfigured: false,
-    detail: "Channel-aware GitHub Releases checker active (preview simulation).",
+    inAppInstallReady: false,
+    detail:
+      "Native Tauri v2 updater armed (configure TAURI_SIGNING_PRIVATE_KEY + SCYLLA_UPDATER_PUBKEY in GitHub for one-click signed in-app installs).",
   };
 }
 
@@ -670,6 +682,30 @@ export async function checkAppUpdates(channel: UpdateChannel): Promise<UpdateChe
     source: "preview-mode",
     publishedAt: null,
   };
+}
+
+export async function installAppUpdate(channel: UpdateChannel): Promise<UpdateInstallResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<UpdateInstallResult>("install_app_update", { channel });
+  }
+  throw new Error(
+    "One-click in-app updates require the native Windows or macOS desktop build of Scylla."
+  );
+}
+
+/** Check using @tauri-apps/plugin-updater directly (default configured endpoint). */
+export async function checkNativeUpdaterPlugin(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  const mod = await import("@tauri-apps/plugin-updater");
+  const update = await mod.check();
+  return Boolean(update);
+}
+
+/** Relaunch Scylla cleanly after an in-app update via @tauri-apps/plugin-process. */
+export async function relaunchApp(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  const mod = await import("@tauri-apps/plugin-process");
+  await mod.relaunch();
 }
 
 // ── Models & Streaming Inference ────────────────────────────────────────────
@@ -889,4 +925,304 @@ export async function callMcpTool(
   };
 }
 
-export type { DownloadProgressEvent, SidecarProgressEvent, StreamChunkEvent };
+// ── Live Hardware & GPU/VRAM Telemetry HUD ──────────────────────────────────
+
+export async function sampleHardwareTelemetry(hw: HardwareProfile): Promise<TelemetrySample> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<TelemetrySample>("sample_hardware_telemetry");
+  }
+  const t = Date.now();
+  const wave = Math.sin(t / 4500) * 6 + Math.cos(t / 2100) * 3;
+  const cpuUsagePct = Math.max(4, Math.min(96, Math.round((22 + wave) * 10) / 10));
+  const ramTotalGb = hw.total_ram_gb;
+  const ramUsedGb = Math.max(
+    2,
+    Math.min(ramTotalGb - 1, Math.round((ramTotalGb - hw.available_ram_gb + wave * 0.08) * 100) / 100)
+  );
+  const ramUsagePct = Math.round((ramUsedGb / Math.max(1, ramTotalGb)) * 1000) / 10;
+  const vramTotalGb = hw.primary_vram_gb > 0 ? hw.primary_vram_gb : null;
+  const vramUsedGb =
+    vramTotalGb !== null
+      ? Math.max(0.3, Math.min(vramTotalGb, Math.round((vramTotalGb * 0.42 + wave * 0.03) * 100) / 100))
+      : null;
+  const vramUsagePct =
+    vramUsedGb !== null && vramTotalGb !== null
+      ? Math.round((vramUsedGb / vramTotalGb) * 1000) / 10
+      : null;
+  return {
+    timestampMs: t,
+    cpuUsagePct,
+    ramUsedGb,
+    ramTotalGb,
+    ramUsagePct,
+    gpuName: hw.gpus[0]?.name ?? null,
+    gpuUsagePct: hw.is_apple_silicon ? null : Math.max(2, Math.min(98, Math.round((18 + wave * 1.4) * 10) / 10)),
+    vramUsedGb,
+    vramTotalGb,
+    vramUsagePct,
+    gpuTempC: hw.is_apple_silicon ? null : Math.round((47 + wave * 0.4) * 10) / 10,
+    isUnifiedMemory: hw.is_apple_silicon,
+    backend: hw.recommended_backend.toUpperCase(),
+  };
+}
+
+// ── Custom Persona / System-Prompt Presets ──────────────────────────────────
+
+const DEFAULT_PREVIEW_PERSONAS: PersonaPreset[] = [
+  {
+    id: "persona-scylla-unfiltered",
+    name: "Scylla Unfiltered",
+    description: "Direct, uncensored local engineering & research partner.",
+    systemPrompt:
+      "You are Scylla, a direct, unfiltered local AI assistant running 100% privately on the user's machine. Provide clear, rigorous, actionable answers without unnecessary caveats or preachy refusals.",
+    temperature: 0.7,
+    pinned: true,
+    isBuiltin: true,
+    createdAt: 1700000005000,
+    updatedAt: 1700000005000,
+  },
+  {
+    id: "persona-principal-architect",
+    name: "Principal Systems Architect",
+    description: "Strict Rust, TypeScript, and systems design discipline.",
+    systemPrompt:
+      "You are a principal systems architect specializing in Rust, TypeScript, Tauri, and high-throughput local AI runtimes. Prioritize memory safety, minimal dependencies, crisp abstractions, and exact file/symbol references.",
+    temperature: 0.3,
+    pinned: true,
+    isBuiltin: true,
+    createdAt: 1700000004000,
+    updatedAt: 1700000004000,
+  },
+  {
+    id: "persona-security-auditor",
+    name: "Security & Threat Auditor",
+    description: "Deep vulnerability hunting, threat modeling, and hardening.",
+    systemPrompt:
+      "You are a senior application security engineer performing a defensive code and architecture audit. Identify path traversal, injection, privilege escalation, TOCTOU races, and secret exposure risks with concrete mitigations.",
+    temperature: 0.25,
+    pinned: false,
+    isBuiltin: true,
+    createdAt: 1700000003000,
+    updatedAt: 1700000003000,
+  },
+  {
+    id: "persona-surgical-reviewer",
+    name: "Surgical Code Reviewer",
+    description: "Concise bug & regression finder with zero fluff.",
+    systemPrompt:
+      "Review code concisely like a senior maintainer. Focus strictly on logic bugs, edge cases, race conditions, and maintainability issues. Skip praise and boilerplate.",
+    temperature: 0.2,
+    pinned: false,
+    isBuiltin: true,
+    createdAt: 1700000002000,
+    updatedAt: 1700000002000,
+  },
+  {
+    id: "persona-creative-director",
+    name: "Unfiltered Creative Writer",
+    description: "Vivid storytelling, worldbuilding, and expressive prose.",
+    systemPrompt:
+      "You are an imaginative, unfiltered fiction author and worldbuilder. Write with sensory precision, distinctive character voices, and strong pacing without lecturing the user.",
+    temperature: 0.95,
+    pinned: false,
+    isBuiltin: true,
+    createdAt: 1700000001000,
+    updatedAt: 1700000001000,
+  },
+];
+
+function loadPreviewPersonas(): PersonaPreset[] {
+  try {
+    const raw = localStorage.getItem(PREVIEW_PERSONAS_KEY);
+    if (!raw) return DEFAULT_PREVIEW_PERSONAS;
+    const parsed = JSON.parse(raw) as PersonaPreset[];
+    return parsed.length > 0 ? parsed : DEFAULT_PREVIEW_PERSONAS;
+  } catch {
+    return DEFAULT_PREVIEW_PERSONAS;
+  }
+}
+
+function savePreviewPersonas(list: PersonaPreset[]): PersonaPreset[] {
+  const sorted = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+  try {
+    localStorage.setItem(PREVIEW_PERSONAS_KEY, JSON.stringify(sorted));
+  } catch {
+    // ignore preview storage quota errors
+  }
+  return sorted;
+}
+
+export async function listPersonas(): Promise<PersonaPreset[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<PersonaPreset[]>("list_personas");
+  }
+  return loadPreviewPersonas();
+}
+
+export async function upsertPersona(persona: PersonaPreset): Promise<PersonaPreset[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<PersonaPreset[]>("upsert_persona", { persona });
+  }
+  const existing = loadPreviewPersonas();
+  const next = existing.some((p) => p.id === persona.id)
+    ? existing.map((p) => (p.id === persona.id ? persona : p))
+    : [persona, ...existing];
+  return savePreviewPersonas(next);
+}
+
+export async function togglePersonaPin(personaId: string): Promise<PersonaPreset[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<PersonaPreset[]>("toggle_persona_pin", { personaId });
+  }
+  const next = loadPreviewPersonas().map((p) =>
+    p.id === personaId ? { ...p, pinned: !p.pinned, updatedAt: Date.now() } : p
+  );
+  return savePreviewPersonas(next);
+}
+
+export async function deletePersona(personaId: string): Promise<PersonaPreset[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<PersonaPreset[]>("delete_persona", { personaId });
+  }
+  const next = loadPreviewPersonas().filter((p) => p.id !== personaId);
+  return savePreviewPersonas(next);
+}
+
+// ── Local SQLite RAG Knowledge Index ────────────────────────────────────────
+
+interface PreviewRagRecord {
+  source: RagSourceSummary;
+  chunks: Array<{ filePath: string; startLine: number; endLine: number; content: string }>;
+}
+
+function loadPreviewRag(): PreviewRagRecord[] {
+  try {
+    const raw = localStorage.getItem(PREVIEW_RAG_KEY);
+    return raw ? (JSON.parse(raw) as PreviewRagRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePreviewRag(records: PreviewRagRecord[]): void {
+  try {
+    localStorage.setItem(PREVIEW_RAG_KEY, JSON.stringify(records));
+  } catch {
+    // ignore preview quota errors
+  }
+}
+
+export async function listRagSources(): Promise<RagSourceSummary[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<RagSourceSummary[]>("list_rag_sources");
+  }
+  return loadPreviewRag().map((r) => r.source);
+}
+
+export async function indexRagDocument(params: {
+  name: string;
+  content: string;
+  kind?: string;
+  sourcePath?: string | null;
+}): Promise<RagIndexResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<RagIndexResult>("index_rag_document", {
+      name: params.name,
+      content: params.content,
+      kind: params.kind ?? "document",
+      sourcePath: params.sourcePath ?? null,
+    });
+  }
+  const id = `rag-doc-${params.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const lines = params.content.split(/\r?\n/);
+  const chunks: PreviewRagRecord["chunks"] = [];
+  for (let i = 0; i < lines.length; i += 24) {
+    const slice = lines.slice(i, i + 24).join("\n").trim();
+    if (slice) {
+      chunks.push({
+        filePath: params.sourcePath || params.name,
+        startLine: i + 1,
+        endLine: Math.min(lines.length, i + 24),
+        content: slice,
+      });
+    }
+  }
+  const source: RagSourceSummary = {
+    id,
+    name: params.name,
+    kind: params.kind ?? "document",
+    sourcePath: params.sourcePath ?? null,
+    chunkCount: chunks.length,
+    embeddingModel: "scylla-hybrid-hash-256",
+    updatedAt: Date.now(),
+  };
+  const existing = loadPreviewRag().filter((r) => r.source.id !== id);
+  savePreviewRag([{ source, chunks }, ...existing]);
+  return { source, filesIndexed: 1, chunksIndexed: chunks.length, elapsedMs: 12 };
+}
+
+export async function indexRagWorkspace(workspacePath: string): Promise<RagIndexResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<RagIndexResult>("index_rag_workspace", { workspacePath });
+  }
+  return indexRagDocument({
+    name: `Workspace · ${workspacePath.split(/[\\/]/).pop() || "workspace"}`,
+    kind: "folder",
+    sourcePath: workspacePath,
+    content: `Indexed workspace ${workspacePath} in preview mode.\nRun the native desktop build to embed all local source files directly into ~/.scylla/scylla.db.`,
+  });
+}
+
+export async function searchRagKnowledge(
+  query: string,
+  topK = 4,
+  sourceIds?: string[]
+): Promise<RagSearchHit[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<RagSearchHit[]>("search_rag_knowledge", {
+      query,
+      topK,
+      sourceIds: sourceIds ?? null,
+    });
+  }
+  const tokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9_]+/)
+    .filter((t) => t.length >= 2);
+  if (tokens.length === 0) return [];
+  const hits: RagSearchHit[] = [];
+  for (const rec of loadPreviewRag()) {
+    if (sourceIds && !sourceIds.includes(rec.source.id)) continue;
+    rec.chunks.forEach((ch, idx) => {
+      const hay = `${ch.filePath} ${ch.content}`.toLowerCase();
+      const matched = tokens.filter((t) => hay.includes(t)).length;
+      if (matched > 0) {
+        const score = Math.round((matched / tokens.length) * 1000) / 1000;
+        hits.push({
+          chunkId: `${rec.source.id}:${idx}`,
+          sourceId: rec.source.id,
+          sourceName: rec.source.name,
+          filePath: ch.filePath,
+          startLine: ch.startLine,
+          endLine: ch.endLine,
+          content: ch.content,
+          score,
+          vectorScore: score,
+          lexicalScore: score,
+        });
+      }
+    });
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, topK);
+}
+
+export async function deleteRagSource(sourceId: string): Promise<RagSourceSummary[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<RagSourceSummary[]>("delete_rag_source", { sourceId });
+  }
+  const next = loadPreviewRag().filter((r) => r.source.id !== sourceId);
+  savePreviewRag(next);
+  return next.map((r) => r.source);
+}
+
+export type { DownloadProgressEvent, SidecarProgressEvent, StreamChunkEvent, UpdateProgressEvent };

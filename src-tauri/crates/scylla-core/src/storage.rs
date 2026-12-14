@@ -13,10 +13,33 @@ pub struct StoredThread {
     pub model_id: String,
     pub uncensored_mode: bool,
     pub workspace_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona_id: Option<String>,
+    #[serde(default = "default_rag_enabled")]
+    pub rag_enabled: bool,
     pub messages: Vec<StoredMessage>,
     pub updated_at: i64,
     #[serde(default)]
     pub created_at: Option<i64>,
+}
+
+fn default_rag_enabled() -> bool {
+    true
+}
+
+/// Custom or built-in system-prompt persona preset stored in `~/.scylla/scylla.db`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonaPreset {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub system_prompt: String,
+    pub temperature: f64,
+    pub pinned: bool,
+    pub is_builtin: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// Persistent message record matching the frontend `StudioMessage` schema.
@@ -61,6 +84,7 @@ pub struct ConversationSearchHit {
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshot {
     pub threads: Vec<StoredThread>,
+    pub personas: Vec<PersonaPreset>,
     pub active_thread_id: Option<String>,
     pub update_channel: String,
     pub db_path: String,
@@ -90,7 +114,7 @@ pub fn default_db_path() -> PathBuf {
 }
 
 /// Thread-safe local SQLite store for Scylla conversations, FTS5 full-text search,
-/// Markdown/JSON exports, and session restore settings (`~/.scylla/scylla.db`).
+/// Markdown/JSON exports, persona presets, local RAG index, and settings (`~/.scylla/scylla.db`).
 #[derive(Clone)]
 pub struct ConversationStore {
     conn: Arc<Mutex<Connection>>,
@@ -135,6 +159,28 @@ impl ConversationStore {
         self.db_path.to_string_lossy().to_string()
     }
 
+    pub fn with_connection<F, T>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Connection) -> Result<T, String>,
+    {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+        f(&conn)
+    }
+
+    pub fn with_connection_mut<F, T>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, String>,
+    {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+        f(&mut conn)
+    }
+
     fn init_schema(&self) -> Result<(), String> {
         let conn = self
             .conn
@@ -153,6 +199,8 @@ impl ConversationStore {
                 model_id TEXT NOT NULL,
                 uncensored_mode INTEGER NOT NULL DEFAULT 1,
                 workspace_path TEXT NOT NULL DEFAULT '~/workspace',
+                persona_id TEXT,
+                rag_enabled INTEGER NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
@@ -189,6 +237,21 @@ impl ConversationStore {
                 tokenize = 'unicode61'
             );
 
+            CREATE TABLE IF NOT EXISTS personas (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                system_prompt TEXT NOT NULL,
+                temperature REAL NOT NULL DEFAULT 0.7,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                is_builtin INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_personas_pinned_updated
+                ON personas(pinned DESC, updated_at DESC);
+
             CREATE TABLE IF NOT EXISTS kv_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -196,6 +259,42 @@ impl ConversationStore {
             ",
         )
         .map_err(|e| format!("Failed initializing Scylla SQLite schema: {}", e))?;
+
+        // Safe additive column migrations for existing v0.3.0-beta.1 databases
+        ensure_thread_column(&conn, "persona_id", "TEXT")?;
+        ensure_thread_column(&conn, "rag_enabled", "INTEGER NOT NULL DEFAULT 1")?;
+
+        // Initialize local RAG embeddings & FTS5 tables in the same SQLite database
+        crate::rag::init_rag_schema(&conn)?;
+
+        // Seed curated default personas once if table is empty
+        let persona_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM personas", [], |row| row.get(0))
+            .unwrap_or(0);
+        if persona_count == 0 {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            for (idx, preset) in default_builtin_personas(now).into_iter().enumerate() {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO personas (
+                        id, name, description, system_prompt, temperature, pinned, is_builtin, created_at, updated_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        preset.id,
+                        preset.name,
+                        preset.description,
+                        preset.system_prompt,
+                        preset.temperature,
+                        if preset.pinned { 1 } else { 0 },
+                        1,
+                        preset.created_at - (idx as i64 * 1000),
+                        preset.updated_at - (idx as i64 * 1000),
+                    ],
+                );
+            }
+        }
         Ok(())
     }
 
@@ -211,14 +310,19 @@ impl ConversationStore {
 
         let created_at = thread.created_at.unwrap_or(thread.updated_at);
         tx.execute(
-            "INSERT INTO threads (id, title, mode, model_id, uncensored_mode, workspace_path, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO threads (
+                id, title, mode, model_id, uncensored_mode, workspace_path,
+                persona_id, rag_enabled, created_at, updated_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                title = excluded.title,
                mode = excluded.mode,
                model_id = excluded.model_id,
                uncensored_mode = excluded.uncensored_mode,
                workspace_path = excluded.workspace_path,
+               persona_id = excluded.persona_id,
+               rag_enabled = excluded.rag_enabled,
                updated_at = excluded.updated_at",
             params![
                 thread.id,
@@ -227,6 +331,8 @@ impl ConversationStore {
                 thread.model_id,
                 if thread.uncensored_mode { 1 } else { 0 },
                 thread.workspace_path,
+                thread.persona_id,
+                if thread.rag_enabled { 1 } else { 0 },
                 created_at,
                 thread.updated_at,
             ],
@@ -330,7 +436,8 @@ impl ConversationStore {
 
         let mut stmt = conn
             .prepare(
-                "SELECT id, title, mode, model_id, uncensored_mode, workspace_path, created_at, updated_at
+                "SELECT id, title, mode, model_id, uncensored_mode, workspace_path,
+                        persona_id, rag_enabled, created_at, updated_at
                  FROM threads
                  ORDER BY updated_at DESC",
             )
@@ -345,8 +452,10 @@ impl ConversationStore {
                     model_id: row.get(3)?,
                     uncensored_mode: row.get::<_, i64>(4)? != 0,
                     workspace_path: row.get(5)?,
-                    created_at: Some(row.get(6)?),
-                    updated_at: row.get(7)?,
+                    persona_id: row.get(6)?,
+                    rag_enabled: row.get::<_, i64>(7).unwrap_or(1) != 0,
+                    created_at: Some(row.get(8)?),
+                    updated_at: row.get(9)?,
                     messages: Vec::new(),
                 })
             })
@@ -671,19 +780,218 @@ impl ConversationStore {
         Ok(())
     }
 
+    // ── Custom Persona / System-Prompt Presets ──────────────────────────────
+
+    pub fn list_personas(&self) -> Result<Vec<PersonaPreset>, String> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, description, system_prompt, temperature, pinned, is_builtin, created_at, updated_at
+                 FROM personas
+                 ORDER BY pinned DESC, updated_at DESC",
+            )
+            .map_err(|e| format!("Query personas failed: {}", e))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PersonaPreset {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    system_prompt: row.get(3)?,
+                    temperature: row.get(4)?,
+                    pinned: row.get::<_, i64>(5)? != 0,
+                    is_builtin: row.get::<_, i64>(6)? != 0,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                })
+            })
+            .map_err(|e| format!("Map personas failed: {}", e))?;
+
+        let mut list = Vec::new();
+        for r in rows {
+            list.push(r.map_err(|e| format!("Read persona row failed: {}", e))?);
+        }
+        Ok(list)
+    }
+
+    pub fn upsert_persona(&self, persona: &PersonaPreset) -> Result<Vec<PersonaPreset>, String> {
+        if persona.name.trim().is_empty() {
+            return Err("Persona name cannot be empty.".to_string());
+        }
+        if persona.system_prompt.trim().is_empty() {
+            return Err("Persona system prompt cannot be empty.".to_string());
+        }
+        let temp = persona.temperature.clamp(0.0, 2.0);
+        {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+            conn.execute(
+                "INSERT INTO personas (
+                    id, name, description, system_prompt, temperature, pinned, is_builtin, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                   name = excluded.name,
+                   description = excluded.description,
+                   system_prompt = excluded.system_prompt,
+                   temperature = excluded.temperature,
+                   pinned = excluded.pinned,
+                   updated_at = excluded.updated_at",
+                params![
+                    persona.id,
+                    persona.name.trim(),
+                    persona.description.trim(),
+                    persona.system_prompt.trim(),
+                    temp,
+                    if persona.pinned { 1 } else { 0 },
+                    if persona.is_builtin { 1 } else { 0 },
+                    persona.created_at,
+                    persona.updated_at,
+                ],
+            )
+            .map_err(|e| format!("Save persona '{}' failed: {}", persona.name, e))?;
+        }
+        self.list_personas()
+    }
+
+    pub fn toggle_persona_pin(&self, persona_id: &str) -> Result<Vec<PersonaPreset>, String> {
+        {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            conn.execute(
+                "UPDATE personas SET pinned = CASE WHEN pinned = 0 THEN 1 ELSE 0 END, updated_at = ?2 WHERE id = ?1",
+                params![persona_id, now],
+            )
+            .map_err(|e| format!("Toggle persona pin failed: {}", e))?;
+        }
+        self.list_personas()
+    }
+
+    pub fn delete_persona(&self, persona_id: &str) -> Result<Vec<PersonaPreset>, String> {
+        {
+            let mut conn = self
+                .conn
+                .lock()
+                .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Start delete persona tx failed: {}", e))?;
+            tx.execute(
+                "UPDATE threads SET persona_id = NULL WHERE persona_id = ?1",
+                params![persona_id],
+            )
+            .map_err(|e| format!("Clear thread persona reference failed: {}", e))?;
+            tx.execute("DELETE FROM personas WHERE id = ?1", params![persona_id])
+                .map_err(|e| format!("Delete persona failed: {}", e))?;
+            tx.commit()
+                .map_err(|e| format!("Commit delete persona tx failed: {}", e))?;
+        }
+        self.list_personas()
+    }
+
     pub fn load_session_snapshot(&self) -> Result<SessionSnapshot, String> {
         let threads = self.list_threads()?;
+        let personas = self.list_personas()?;
         let active_thread_id = self.get_setting("active_thread_id")?;
         let update_channel = self
             .get_setting("update_channel")?
             .unwrap_or_else(|| "beta".to_string());
         Ok(SessionSnapshot {
             threads,
+            personas,
             active_thread_id,
             update_channel,
             db_path: self.db_path_string(),
         })
     }
+}
+
+fn ensure_thread_column(conn: &Connection, col_name: &str, col_def: &str) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(threads)")
+        .map_err(|e| format!("Inspect threads schema failed: {}", e))?;
+    let existing: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| format!("Read threads columns failed: {}", e))?
+        .flatten()
+        .collect();
+    if !existing.iter().any(|c| c == col_name) {
+        let sql = format!("ALTER TABLE threads ADD COLUMN {} {}", col_name, col_def);
+        conn.execute(&sql, [])
+            .map_err(|e| format!("Migrate threads.{} failed: {}", col_name, e))?;
+    }
+    Ok(())
+}
+
+fn default_builtin_personas(now: i64) -> Vec<PersonaPreset> {
+    vec![
+        PersonaPreset {
+            id: "persona-scylla-unfiltered".to_string(),
+            name: "Scylla Unfiltered".to_string(),
+            description: "Direct, uncensored local engineering & research partner.".to_string(),
+            system_prompt: "You are Scylla, a direct, unfiltered local AI assistant running 100% privately on the user's machine. Provide clear, rigorous, actionable answers without unnecessary caveats or preachy refusals.".to_string(),
+            temperature: 0.7,
+            pinned: true,
+            is_builtin: true,
+            created_at: now,
+            updated_at: now,
+        },
+        PersonaPreset {
+            id: "persona-principal-architect".to_string(),
+            name: "Principal Systems Architect".to_string(),
+            description: "Strict Rust, TypeScript, and systems design discipline.".to_string(),
+            system_prompt: "You are a principal systems architect specializing in Rust, TypeScript, Tauri, and high-throughput local AI runtimes. Prioritize memory safety, minimal dependencies, crisp abstractions, and exact file/symbol references.".to_string(),
+            temperature: 0.3,
+            pinned: true,
+            is_builtin: true,
+            created_at: now,
+            updated_at: now,
+        },
+        PersonaPreset {
+            id: "persona-security-auditor".to_string(),
+            name: "Security & Threat Auditor".to_string(),
+            description: "Deep vulnerability hunting, threat modeling, and hardening.".to_string(),
+            system_prompt: "You are a senior application security engineer performing a defensive code and architecture audit. Identify path traversal, injection, privilege escalation, TOCTOU races, and secret exposure risks with concrete mitigations.".to_string(),
+            temperature: 0.25,
+            pinned: false,
+            is_builtin: true,
+            created_at: now,
+            updated_at: now,
+        },
+        PersonaPreset {
+            id: "persona-surgical-reviewer".to_string(),
+            name: "Surgical Code Reviewer".to_string(),
+            description: "Concise bug & regression finder with zero fluff.".to_string(),
+            system_prompt: "Review code concisely like a senior maintainer. Focus strictly on logic bugs, edge cases, race conditions, and maintainability issues. Skip praise and boilerplate.".to_string(),
+            temperature: 0.2,
+            pinned: false,
+            is_builtin: true,
+            created_at: now,
+            updated_at: now,
+        },
+        PersonaPreset {
+            id: "persona-creative-director".to_string(),
+            name: "Unfiltered Creative Writer".to_string(),
+            description: "Vivid storytelling, worldbuilding, and expressive prose.".to_string(),
+            system_prompt: "You are an imaginative, unfiltered fiction author and worldbuilder. Write with sensory precision, distinctive character voices, and strong pacing without lecturing the user.".to_string(),
+            temperature: 0.95,
+            pinned: false,
+            is_builtin: true,
+            created_at: now,
+            updated_at: now,
+        },
+    ]
 }
 
 /// Convert arbitrary user search input into a safe SQLite FTS5 prefix query
@@ -732,6 +1040,8 @@ mod tests {
             model_id: "qwen2.5-coder-7b-abliterated".to_string(),
             uncensored_mode: true,
             workspace_path: "~/projects/scylla".to_string(),
+            persona_id: Some("persona-scylla-unfiltered".to_string()),
+            rag_enabled: true,
             created_at: Some(updated_at - 1000),
             updated_at,
             messages: vec![
@@ -786,9 +1096,47 @@ mod tests {
         assert_eq!(snap.active_thread_id.as_deref(), Some("t-2"));
         assert_eq!(snap.threads[1].messages.len(), 2);
         assert!(snap.threads[1].messages[0].attachments.is_some());
+        assert_eq!(
+            snap.threads[0].persona_id.as_deref(),
+            Some("persona-scylla-unfiltered")
+        );
+        assert!(snap.personas.len() >= 5);
 
         assert!(store.delete_thread("t-1").expect("delete t1"));
         assert_eq!(store.list_threads().expect("list").len(), 1);
+    }
+
+    #[test]
+    fn manages_persona_presets_crud_and_pinning() {
+        let store = ConversationStore::open_in_memory().expect("open mem db");
+        let initial = store.list_personas().expect("list default personas");
+        assert_eq!(initial.len(), 5);
+        assert!(initial[0].pinned);
+
+        let custom = PersonaPreset {
+            id: "persona-custom-gpu".to_string(),
+            name: "CUDA Kernel Hacker".to_string(),
+            description: "Optimizes PTX and llama.cpp CUDA kernels.".to_string(),
+            system_prompt: "Optimize CUDA occupancy, warp divergence, and shared memory tiling.".to_string(),
+            temperature: 0.4,
+            pinned: false,
+            is_builtin: false,
+            created_at: 10_000,
+            updated_at: 10_000,
+        };
+        let after_add = store.upsert_persona(&custom).expect("upsert persona");
+        assert_eq!(after_add.len(), 6);
+
+        let after_pin = store
+            .toggle_persona_pin("persona-custom-gpu")
+            .expect("pin persona");
+        let pinned_custom = after_pin.iter().find(|p| p.id == "persona-custom-gpu").unwrap();
+        assert!(pinned_custom.pinned);
+
+        let after_delete = store
+            .delete_persona("persona-custom-gpu")
+            .expect("delete persona");
+        assert_eq!(after_delete.len(), 5);
     }
 
     #[test]

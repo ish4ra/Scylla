@@ -4,6 +4,8 @@
   "description": "Default desktop capabilities for Scylla Local AI Agent Studio",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "updater:default",
+    "process:default"
   ]
 }

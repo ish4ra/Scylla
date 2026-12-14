@@ -5,6 +5,7 @@ pub mod eligibility;
 pub mod engine;
 pub mod hardware;
 pub mod mcp;
+pub mod rag;
 pub mod sidecars;
 pub mod storage;
 pub mod updater;

@@ -50,6 +50,28 @@ pub struct UpdaterConfigInfo {
     pub beta_endpoint: String,
     pub platform_target: String,
     pub signing_configured: bool,
+    pub in_app_install_ready: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub stage: String,
+    pub version: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<f64>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInstallResult {
+    pub installed: bool,
+    pub version: String,
+    pub channel: UpdateChannel,
+    pub needs_relaunch: bool,
     pub detail: String,
 }
 
@@ -186,9 +208,47 @@ pub fn verify_sha256_hex(bytes: &[u8], expected_hex: &str) -> bool {
     actual.eq_ignore_ascii_case(expected_hex.trim())
 }
 
+/// Strictly decide whether `candidate` should be installed over `current` under `channel` rules.
+pub fn should_install_version(current: &str, candidate: &str, channel: UpdateChannel) -> bool {
+    let Some(cur) = SemVer::parse(current) else {
+        return false;
+    };
+    let Some(cand) = SemVer::parse(candidate) else {
+        return false;
+    };
+    if channel == UpdateChannel::Stable && cand.is_prerelease() {
+        return false;
+    }
+    cand > cur
+}
+
+/// Resolve the active minisign public key from compile-time `SCYLLA_UPDATER_PUBKEY`
+/// or an optional runtime/config public key string.
+pub fn effective_updater_pubkey(config_pubkey: Option<&str>) -> Option<String> {
+    if let Some(env_pk) = option_env!("SCYLLA_UPDATER_PUBKEY") {
+        let trimmed = env_pk.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(cfg_pk) = config_pubkey {
+        let trimmed = cfg_pk.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
 pub fn get_updater_config_info(channel: UpdateChannel) -> UpdaterConfigInfo {
-    let pubkey_env = option_env!("SCYLLA_UPDATER_PUBKEY").unwrap_or("");
-    let signing_configured = !pubkey_env.trim().is_empty();
+    get_updater_config_info_with_pubkey(channel, None)
+}
+
+pub fn get_updater_config_info_with_pubkey(
+    channel: UpdateChannel,
+    config_pubkey: Option<&str>,
+) -> UpdaterConfigInfo {
+    let signing_configured = effective_updater_pubkey(config_pubkey).is_some();
     UpdaterConfigInfo {
         current_version: APP_VERSION.to_string(),
         channel,
@@ -196,13 +256,85 @@ pub fn get_updater_config_info(channel: UpdateChannel) -> UpdaterConfigInfo {
         beta_endpoint: BETA_MANIFEST_URL.to_string(),
         platform_target: current_updater_target().to_string(),
         signing_configured,
+        in_app_install_ready: signing_configured,
         detail: if signing_configured {
-            "Tauri v2 minisign public key active — signed in-app updates enabled.".to_string()
+            "Tauri v2 minisign public key active — one-click signed in-app download, install & relaunch enabled."
+                .to_string()
         } else {
-            "Channel-aware GitHub Releases checker active (configure TAURI_SIGNING_PRIVATE_KEY in CI for one-click signed in-app installs)."
+            "Native Tauri v2 updater armed (add TAURI_SIGNING_PRIVATE_KEY secret & SCYLLA_UPDATER_PUBKEY variable in GitHub to enable one-click signed in-app installs)."
                 .to_string()
         },
     }
+}
+
+/// Resolve the exact verified Tauri v2 manifest URL for the selected channel.
+/// On Beta, tries the rolling `beta` release tag first, then discovers the latest
+/// published prerelease/release containing `latest-beta.json` (or `latest-stable.json`).
+pub async fn resolve_channel_manifest_url(channel: UpdateChannel) -> String {
+    if channel == UpdateChannel::Stable {
+        return STABLE_MANIFEST_URL.to_string();
+    }
+
+    let Ok(client) = reqwest::Client::builder()
+        .user_agent(format!("Scylla-Studio/{}", APP_VERSION))
+        .timeout(Duration::from_secs(10))
+        .build()
+    else {
+        return BETA_MANIFEST_URL.to_string();
+    };
+
+    if let Ok(resp) = client.get(BETA_MANIFEST_URL).send().await {
+        if resp.status().is_success() {
+            return BETA_MANIFEST_URL.to_string();
+        }
+    }
+
+    if let Ok(resp) = client
+        .get(GITHUB_RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(releases) = resp.json::<Vec<serde_json::Value>>().await {
+                let mut best: Option<(SemVer, String)> = None;
+                for rel in releases {
+                    if rel["draft"].as_bool().unwrap_or(false) {
+                        continue;
+                    }
+                    let Some(tag) = rel["tag_name"].as_str() else {
+                        continue;
+                    };
+                    let Some(ver) = SemVer::parse(tag) else {
+                        continue;
+                    };
+                    let manifest_asset = rel["assets"].as_array().and_then(|arr| {
+                        arr.iter().find_map(|a| {
+                            let name = a["name"].as_str()?;
+                            let url = a["browser_download_url"].as_str()?;
+                            if (name == "latest-beta.json" || name == "latest-stable.json")
+                                && is_trusted_release_url(url)
+                            {
+                                Some(url.to_string())
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                    if let Some(url) = manifest_asset {
+                        if best.as_ref().map(|(b, _)| ver > *b).unwrap_or(true) {
+                            best = Some((ver, url));
+                        }
+                    }
+                }
+                if let Some((_, url)) = best {
+                    return url;
+                }
+            }
+        }
+    }
+
+    BETA_MANIFEST_URL.to_string()
 }
 
 /// Evaluate a parsed Tauri v2 JSON manifest against the current app version & channel rules.
@@ -276,8 +408,9 @@ pub async fn check_for_updates(channel: UpdateChannel) -> Result<UpdateCheckResu
 
     let target = current_updater_target();
 
-    // 1. Try Tauri v2 static manifest for the chosen channel
-    if let Ok(resp) = client.get(channel.manifest_url()).send().await {
+    // 1. Try Tauri v2 static manifest for the chosen channel (including latest prerelease asset on Beta)
+    let manifest_url = resolve_channel_manifest_url(channel).await;
+    if let Ok(resp) = client.get(&manifest_url).send().await {
         if resp.status().is_success() {
             if let Ok(manifest) = resp.json::<TauriUpdateManifest>().await {
                 return evaluate_manifest(&manifest, APP_VERSION, channel, target);
@@ -460,5 +593,25 @@ mod tests {
             "https://github.com/ish4ra/Scylla/releases/download/v0.3.0/Scylla.dmg"
         ));
         assert!(!is_trusted_release_url("https://evil.example.com/Scylla.exe"));
+    }
+
+    #[test]
+    fn enforces_channel_rules_in_should_install_version() {
+        assert!(!should_install_version("0.3.0-beta.1", "0.3.0-beta.2", UpdateChannel::Stable));
+        assert!(should_install_version("0.3.0-beta.1", "0.3.0-beta.2", UpdateChannel::Beta));
+        assert!(should_install_version("0.3.0-beta.1", "0.3.0", UpdateChannel::Stable));
+        assert!(should_install_version("0.3.0-beta.1", "0.3.0", UpdateChannel::Beta));
+        assert!(!should_install_version("0.4.0", "0.3.0", UpdateChannel::Stable));
+        assert!(!should_install_version("0.4.0", "0.4.0", UpdateChannel::Beta));
+    }
+
+    #[test]
+    fn resolves_updater_pubkey_from_config_fallback() {
+        assert_eq!(effective_updater_pubkey(None), None);
+        assert_eq!(effective_updater_pubkey(Some("   ")), None);
+        assert_eq!(
+            effective_updater_pubkey(Some("dW50cnVzdGVkIGNvbW1lbnQ=")).as_deref(),
+            Some("dW50cnVzdGVkIGNvbW1lbnQ=")
+        );
     }
 }
