@@ -1,8 +1,23 @@
-import { Check, Cpu, Monitor, Palette, RefreshCw, Server } from "lucide-react";
+import { useState } from "react";
+import {
+  Check,
+  Cpu,
+  Download,
+  Loader2,
+  Monitor,
+  Palette,
+  Play,
+  Plug,
+  Plus,
+  RefreshCw,
+  Server,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { SCYLLA_RIBBON_TOKENS, THEME_PRESETS } from "../lib/themes";
 import { isTauriDesktop, SIMULATION_PROFILES } from "../lib/tauriBridge";
 import { useStudioStore } from "../stores/useStudioStore";
-import type { ThemePresetId } from "../types/scylla";
+import type { McpTransport, ThemePresetId } from "../types/scylla";
 
 const QUICK_ACCENTS = [
   { label: "Default", value: null },
@@ -19,21 +34,413 @@ export function SettingsCustomizerView() {
     updateTheme,
     hardware,
     runtimes,
+    sidecars,
+    sidecarBusy,
+    sidecarProgress,
+    sidecarError,
+    installedModels,
+    mcpServers,
+    mcpTools,
+    mcpBusy,
+    mcpError,
     rescanHardware,
     applySimulatedHardware,
+    provisionSidecar,
+    launchComfyUi,
+    launchMlxWithModel,
+    stopSidecar,
+    saveMcpServer,
+    deleteMcpServer,
+    discoverMcpTools,
   } = useStudioStore();
+
+  const [mcpName, setMcpName] = useState("");
+  const [mcpTransport, setMcpTransport] = useState<McpTransport>("stdio");
+  const [mcpCommand, setMcpCommand] = useState("npx");
+  const [mcpArgs, setMcpArgs] = useState("-y @modelcontextprotocol/server-filesystem .");
+  const [mcpUrl, setMcpUrl] = useState("http://127.0.0.1:3001/mcp");
+  const [mlxModelRef, setMlxModelRef] = useState("mlx-community/Qwen2.5-Coder-7B-Instruct-4bit");
+
+  const handleAddMcp = async () => {
+    if (!mcpName.trim()) return;
+    const id = mcpName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    await saveMcpServer({
+      id: id || `mcp-${Date.now()}`,
+      name: mcpName.trim(),
+      transport: mcpTransport,
+      command: mcpTransport === "stdio" ? mcpCommand.trim() : null,
+      args: mcpTransport === "stdio" ? mcpArgs.trim().split(/\s+/).filter(Boolean) : [],
+      env: {},
+      url: mcpTransport === "http" ? mcpUrl.trim() : null,
+      enabled: true,
+    });
+    setMcpName("");
+  };
 
   return (
     <div className="h-full overflow-y-auto p-6">
       <div className="max-w-4xl mx-auto space-y-6">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">
-            Customize Studio & Hardware Scanner
+            Customize Studio, Sidecars &amp; MCP
           </h1>
           <p className="text-xs mt-1" style={{ color: "var(--scylla-muted)" }}>
-            Stealth Monochrome is active by default — switch presets or accents anytime, and inspect your scanned device specs.
+            Manage zero-setup local runtimes (llama-server, Apple Silicon MLX, ComfyUI), connect MCP
+            tool servers, and tune Scylla&apos;s Stealth UI theme.
           </p>
         </div>
+
+        {/* Auto-Managed Zero-Setup Sidecars */}
+        <section
+          className="rounded-2xl border p-5 space-y-4"
+          style={{
+            backgroundColor: "var(--scylla-surface)",
+            borderColor: "var(--scylla-border)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Server className="w-4 h-4 text-[#9466F4]" />
+                Auto-Managed Sidecar Runtimes
+              </div>
+              <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
+                One-click hardware-targeted provisioning into <code>~/.scylla/runtimes/</code> —
+                zero terminal setup required.
+              </p>
+            </div>
+            <button
+              onClick={() => void rescanHardware()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs border cursor-pointer"
+              style={{ borderColor: "var(--scylla-border)" }}
+            >
+              <RefreshCw className="w-3 h-3" /> Refresh
+            </button>
+          </div>
+
+          {sidecarError && (
+            <div className="text-xs font-mono text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+              {sidecarError}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {sidecars.map((sc) => {
+              const busy = Boolean(sidecarBusy[sc.kind]);
+              const prog = sidecarProgress[sc.kind];
+              return (
+                <div
+                  key={sc.kind}
+                  className="rounded-xl p-4 border space-y-2.5"
+                  style={{
+                    backgroundColor: "var(--scylla-canvas)",
+                    borderColor: "var(--scylla-border)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold">{sc.name}</span>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                            sc.running
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : sc.installed
+                                ? "bg-[#7440EC]/20 text-[#9466F4]"
+                                : "bg-white/5 text-zinc-400"
+                          }`}
+                        >
+                          {sc.running
+                            ? `Running${sc.pid ? ` · PID ${sc.pid}` : ""}`
+                            : sc.installed
+                              ? `Installed${sc.version ? ` (${sc.version})` : ""}`
+                              : sc.supported
+                                ? "Not Installed"
+                                : "Unsupported OS"}
+                        </span>
+                        <span
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded border"
+                          style={{
+                            borderColor: "var(--scylla-border)",
+                            color: "var(--scylla-muted)",
+                          }}
+                        >
+                          {sc.recommended_backend}
+                        </span>
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--scylla-muted)" }}>
+                        {sc.detail}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono"
+                        style={{ color: "var(--scylla-muted)" }}
+                      >
+                        {sc.endpoint}
+                        {sc.active_model ? ` · Active: ${sc.active_model}` : ""}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!sc.installed && sc.supported && (
+                        <button
+                          onClick={() => void provisionSidecar(sc.kind)}
+                          disabled={busy}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                          style={{
+                            backgroundColor: "var(--scylla-accent)",
+                            color: "var(--scylla-accent-text)",
+                          }}
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          Auto-Install
+                        </button>
+                      )}
+
+                      {sc.installed && sc.kind === "comfy_ui" && !sc.running && (
+                        <button
+                          onClick={() => void launchComfyUi()}
+                          disabled={busy}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition disabled:opacity-50"
+                        >
+                          <Play className="w-3 h-3" /> Start Headless
+                        </button>
+                      )}
+
+                      {sc.installed && sc.kind === "mlx_server" && !sc.running && (
+                        <button
+                          onClick={() => void launchMlxWithModel(mlxModelRef)}
+                          disabled={busy}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition disabled:opacity-50"
+                        >
+                          <Play className="w-3 h-3" /> Launch MLX
+                        </button>
+                      )}
+
+                      {sc.running && (
+                        <button
+                          onClick={() => void stopSidecar(sc.kind)}
+                          disabled={busy}
+                          className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 transition disabled:opacity-50"
+                        >
+                          <Square className="w-3 h-3 fill-current" /> Stop
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {sc.kind === "mlx_server" && sc.installed && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[11px] font-mono text-zinc-400">MLX Repo:</span>
+                      <input
+                        value={mlxModelRef}
+                        onChange={(e) => setMlxModelRef(e.target.value)}
+                        className="flex-1 bg-black/30 border border-white/10 rounded-lg px-2.5 py-1 text-xs font-mono outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {sc.kind === "llama_server" && sc.installed && !sc.running && (
+                    <div className="text-[11px] font-mono text-zinc-400">
+                      {installedModels.length > 0
+                        ? `Tip: Click "Load" on any installed GGUF in Model Hub to start llama-server with auto -ngl GPU offload.`
+                        : "Download a GGUF model in Model Hub to launch llama-server automatically."}
+                    </div>
+                  )}
+
+                  {busy && prog && (
+                    <div className="space-y-1 pt-1">
+                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#7440EC] transition-all"
+                          style={{ width: `${Math.round(prog.percent ?? 25)}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] font-mono text-[#9466F4]">{prog.detail}</div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* MCP (Model Context Protocol) Tool Servers */}
+        <section
+          className="rounded-2xl border p-5 space-y-4"
+          style={{
+            backgroundColor: "var(--scylla-surface)",
+            borderColor: "var(--scylla-border)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Plug className="w-4 h-4 text-[#9466F4]" />
+                MCP Tool Servers (Model Context Protocol)
+              </div>
+              <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
+                Connect local stdio or HTTP MCP servers to expose real external tools to Scylla&apos;s
+                Coding &amp; Autonomous Agent loop.
+              </p>
+            </div>
+            <button
+              onClick={() => void discoverMcpTools()}
+              disabled={mcpBusy || mcpServers.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs border cursor-pointer disabled:opacity-40"
+              style={{ borderColor: "var(--scylla-border)" }}
+            >
+              {mcpBusy ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3 h-3" />
+              )}
+              Discover Tools ({mcpTools.length})
+            </button>
+          </div>
+
+          {mcpError && (
+            <div className="text-xs font-mono text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+              {mcpError}
+            </div>
+          )}
+
+          {/* Add MCP Server Form */}
+          <div
+            className="rounded-xl p-3.5 border grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end"
+            style={{
+              backgroundColor: "var(--scylla-canvas)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <div className="md:col-span-3 space-y-1">
+              <label className="text-[10px] font-mono uppercase text-zinc-400">Server Name</label>
+              <input
+                value={mcpName}
+                onChange={(e) => setMcpName(e.target.value)}
+                placeholder="e.g. Filesystem / GitHub"
+                className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+              />
+            </div>
+            <div className="md:col-span-2 space-y-1">
+              <label className="text-[10px] font-mono uppercase text-zinc-400">Transport</label>
+              <select
+                value={mcpTransport}
+                onChange={(e) => setMcpTransport(e.target.value as McpTransport)}
+                className="w-full bg-black/30 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+              >
+                <option value="stdio">stdio</option>
+                <option value="http">HTTP</option>
+              </select>
+            </div>
+            {mcpTransport === "stdio" ? (
+              <>
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[10px] font-mono uppercase text-zinc-400">Command</label>
+                  <input
+                    value={mcpCommand}
+                    onChange={(e) => setMcpCommand(e.target.value)}
+                    placeholder="npx"
+                    className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-[10px] font-mono uppercase text-zinc-400">Arguments</label>
+                  <input
+                    value={mcpArgs}
+                    onChange={(e) => setMcpArgs(e.target.value)}
+                    className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="md:col-span-5 space-y-1">
+                <label className="text-[10px] font-mono uppercase text-zinc-400">Endpoint URL</label>
+                <input
+                  value={mcpUrl}
+                  onChange={(e) => setMcpUrl(e.target.value)}
+                  className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none"
+                />
+              </div>
+            )}
+            <div className="md:col-span-2">
+              <button
+                onClick={() => void handleAddMcp()}
+                disabled={!mcpName.trim() || mcpBusy}
+                className="w-full px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--scylla-accent)",
+                  color: "var(--scylla-accent-text)",
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
+          </div>
+
+          {mcpServers.length > 0 && (
+            <div className="space-y-2">
+              {mcpServers.map((srv) => {
+                const srvTools = mcpTools.filter((t) => t.server_id === srv.id);
+                return (
+                  <div
+                    key={srv.id}
+                    className="rounded-xl p-3 border flex flex-wrap items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: "var(--scylla-canvas)",
+                      borderColor: "var(--scylla-border)",
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium flex items-center gap-2">
+                        <span>{srv.name}</span>
+                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                          {srv.transport}
+                        </span>
+                        {srvTools.length > 0 && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+                            {srvTools.length} tools
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono truncate"
+                        style={{ color: "var(--scylla-muted)" }}
+                      >
+                        {srv.transport === "stdio"
+                          ? `${srv.command ?? ""} ${srv.args.join(" ")}`
+                          : srv.url}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => void discoverMcpTools(srv)}
+                        disabled={mcpBusy}
+                        className="px-2.5 py-1 rounded-lg text-xs border border-white/10 hover:bg-white/5 cursor-pointer"
+                      >
+                        Probe Tools
+                      </button>
+                      <button
+                        onClick={() => void deleteMcpServer(srv.id)}
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        title="Remove MCP Server"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Theme Presets */}
         <section
@@ -72,9 +479,18 @@ export function SettingsCustomizerView() {
                     {p.subtitle}
                   </div>
                   <div className="flex items-center gap-1.5 pt-1">
-                    <span className="w-4 h-4 rounded-full border border-white/15" style={{ backgroundColor: p.canvas }} />
-                    <span className="w-4 h-4 rounded-full border border-white/15" style={{ backgroundColor: p.surface }} />
-                    <span className="w-4 h-4 rounded-full border border-white/15" style={{ backgroundColor: p.accent }} />
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/15"
+                      style={{ backgroundColor: p.canvas }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/15"
+                      style={{ backgroundColor: p.surface }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/15"
+                      style={{ backgroundColor: p.accent }}
+                    />
                   </div>
                 </button>
               );
@@ -166,7 +582,11 @@ export function SettingsCustomizerView() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <SpecCard label="CPU" value={hardware.cpu_brand} sub={`${hardware.physical_cores}C / ${hardware.logical_cores}T`} />
+            <SpecCard
+              label="CPU"
+              value={hardware.cpu_brand}
+              sub={`${hardware.physical_cores}C / ${hardware.logical_cores}T`}
+            />
             <SpecCard
               label="Graphics / Memory"
               value={hardware.gpus[0]?.name ?? "CPU Fallback"}
@@ -176,7 +596,11 @@ export function SettingsCustomizerView() {
                   : `${hardware.primary_vram_gb} GB VRAM`
               }
             />
-            <SpecCard label="System RAM" value={`${hardware.total_ram_gb} GB`} sub={`${hardware.available_ram_gb} GB free`} />
+            <SpecCard
+              label="System RAM"
+              value={`${hardware.total_ram_gb} GB`}
+              sub={`${hardware.available_ram_gb} GB free`}
+            />
             <SpecCard
               label="Auto Backend"
               value={hardware.recommended_backend.toUpperCase()}
@@ -190,7 +614,10 @@ export function SettingsCustomizerView() {
               className="pt-3 border-t flex flex-wrap items-center justify-between gap-3"
               style={{ borderColor: "var(--scylla-border)" }}
             >
-              <div className="text-xs flex items-center gap-1.5" style={{ color: "var(--scylla-muted)" }}>
+              <div
+                className="text-xs flex items-center gap-1.5"
+                style={{ color: "var(--scylla-muted)" }}
+              >
                 <Monitor className="w-3.5 h-3.5" />
                 Browser Preview Hardware Simulator:
               </div>
@@ -221,7 +648,7 @@ export function SettingsCustomizerView() {
           )}
         </section>
 
-        {/* Zero-Setup Auto-Detected Local Engines */}
+        {/* Zero-Setup Auto-Detected Local Endpoints */}
         <section
           className="rounded-2xl border p-5 space-y-3"
           style={{
@@ -231,7 +658,7 @@ export function SettingsCustomizerView() {
         >
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Server className="w-4 h-4" />
-            Auto-Managed & Detected Local Runtimes
+            Detected Local API Endpoints
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {runtimes.map((rt) => (

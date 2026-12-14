@@ -7,8 +7,10 @@ import {
   Flame,
   FolderGit2,
   Loader2,
+  Plug,
   Send,
   Sparkles,
+  Square,
   Terminal,
   X,
 } from "lucide-react";
@@ -23,9 +25,15 @@ export function WorkspaceView() {
     activeThreadId,
     hardware,
     hfResults,
+    mcpTools,
     generating,
+    activeStreamRequestId,
     theme,
     sendPrompt,
+    stopGeneration,
+    approveAgentStep,
+    rejectAgentStep,
+    setThreadWorkspacePath,
     selectModelForActiveSession,
     toggleThreadUncensored,
   } = useStudioStore();
@@ -35,6 +43,7 @@ export function WorkspaceView() {
   const [steps, setSteps] = useState(24);
   const [expandedThink, setExpandedThink] = useState<Record<string, boolean>>({});
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [editingWorkspace, setEditingWorkspace] = useState(false);
 
   const thread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
   const allModels = [...CURATED_MODELS, ...hfResults];
@@ -53,12 +62,16 @@ export function WorkspaceView() {
   const activeEligibility = evaluateEligibility(hardware, activeModel);
 
   const isMedia = thread.mode === "image" || thread.mode === "video";
+  const isAgentic = thread.mode === "coding" || thread.mode === "agentic";
 
   const handleSubmit = async () => {
     if (!prompt.trim() || generating) return;
     const text = prompt;
     setPrompt("");
-    await sendPrompt(text, isMedia ? { aspect, steps, seed: Math.floor(Math.random() * 9999999) } : undefined);
+    await sendPrompt(
+      text,
+      isMedia ? { aspect, steps, seed: Math.floor(Math.random() * 9999999) } : undefined
+    );
   };
 
   return (
@@ -213,6 +226,12 @@ export function WorkspaceView() {
                           className="w-4 h-4 object-contain"
                         />
                         <span className="font-medium">{msg.modelName ?? "Scylla"}</span>
+                        {msg.streaming && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#9466F4]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#9466F4] animate-pulse" />
+                            streaming
+                          </span>
+                        )}
                         {msg.tokensPerSec && (
                           <span
                             className="font-mono text-[11px]"
@@ -239,7 +258,7 @@ export function WorkspaceView() {
                             className="w-full px-3 py-2 flex items-center gap-2 text-xs cursor-pointer"
                             style={{ color: "var(--scylla-muted)" }}
                           >
-                            {expandedThink[msg.id] ? (
+                            {expandedThink[msg.id] || msg.streaming ? (
                               <ChevronDown className="w-3.5 h-3.5" />
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5" />
@@ -247,9 +266,9 @@ export function WorkspaceView() {
                             <Sparkles className="w-3.5 h-3.5 text-[#9466F4]" />
                             <span>Reasoning & Hardware Routing</span>
                           </button>
-                          {expandedThink[msg.id] && (
+                          {(expandedThink[msg.id] || msg.streaming) && (
                             <div
-                              className="px-3.5 pb-3 text-xs font-mono leading-relaxed border-t pt-2.5"
+                              className="px-3.5 pb-3 text-xs font-mono leading-relaxed border-t pt-2.5 whitespace-pre-wrap"
                               style={{
                                 borderColor: "var(--scylla-border)",
                                 color: "var(--scylla-muted)",
@@ -261,11 +280,16 @@ export function WorkspaceView() {
                         </div>
                       )}
 
-                      <div className="text-sm leading-relaxed whitespace-pre-wrap">
-                        {msg.content}
-                      </div>
+                      {(msg.content || msg.streaming) && (
+                        <div className="text-sm leading-relaxed whitespace-pre-wrap">
+                          {msg.content}
+                          {msg.streaming && (
+                            <span className="inline-block w-2 h-4 ml-0.5 align-middle bg-[#9466F4] animate-pulse" />
+                          )}
+                        </div>
+                      )}
 
-                      {/* Agent / Coding Diff Cards */}
+                      {/* Agent / Coding Diff & MCP Tool Approval Cards */}
                       {msg.agentSteps?.map((step) => (
                         <div
                           key={step.id}
@@ -276,39 +300,80 @@ export function WorkspaceView() {
                           }}
                         >
                           <div
-                            className="px-3.5 py-2 border-b flex items-center justify-between text-xs"
+                            className="px-3.5 py-2 border-b flex items-center justify-between gap-2 text-xs"
                             style={{ borderColor: "var(--scylla-border)" }}
                           >
-                            <div className="flex items-center gap-2 font-mono">
-                              <Terminal className="w-3.5 h-3.5 text-[#9466F4]" />
-                              <span>{step.title}</span>
-                              <span style={{ color: "var(--scylla-muted)" }}>
+                            <div className="flex items-center gap-2 font-mono min-w-0">
+                              <Terminal className="w-3.5 h-3.5 text-[#9466F4] shrink-0" />
+                              <span className="truncate">{step.title}</span>
+                              <span
+                                className="truncate"
+                                style={{ color: "var(--scylla-muted)" }}
+                              >
                                 · {step.target}
                               </span>
                             </div>
-                            {step.status === "pending_approval" && (
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            {step.status === "pending_approval" ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  onClick={() => void approveAgentStep(msg.id, step.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/35 cursor-pointer transition"
+                                >
                                   <Check className="w-3 h-3" /> Approve
-                                </span>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 text-zinc-400 border border-white/10">
+                                </button>
+                                <button
+                                  onClick={() => void rejectAgentStep(msg.id, step.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/5 hover:bg-rose-500/15 text-zinc-300 hover:text-rose-300 border border-white/10 cursor-pointer transition"
+                                >
                                   <X className="w-3 h-3" /> Reject
-                                </span>
+                                </button>
                               </div>
+                            ) : (
+                              <span
+                                className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase shrink-0 ${
+                                  step.status === "completed"
+                                    ? "bg-emerald-500/15 text-emerald-400"
+                                    : step.status === "running"
+                                      ? "bg-[#7440EC]/20 text-[#9466F4]"
+                                      : step.status === "rejected"
+                                        ? "bg-amber-500/15 text-amber-300"
+                                        : "bg-rose-500/15 text-rose-400"
+                                }`}
+                              >
+                                {step.status}
+                              </span>
                             )}
                           </div>
                           {step.diffPreview && (
-                            <pre className="p-3 text-xs font-mono overflow-x-auto leading-relaxed bg-black/30 text-zinc-300">
-                              {step.diffPreview}
+                            <pre className="p-3 text-xs font-mono overflow-x-auto leading-relaxed bg-black/35">
+                              {step.diffPreview.split("\n").map((line, i) => (
+                                <div
+                                  key={i}
+                                  className={
+                                    line.startsWith("+") && !line.startsWith("+++")
+                                      ? "text-emerald-400"
+                                      : line.startsWith("-") && !line.startsWith("---")
+                                        ? "text-rose-400"
+                                        : line.startsWith("@@")
+                                          ? "text-cyan-400"
+                                          : "text-zinc-300"
+                                  }
+                                >
+                                  {line}
+                                </div>
+                              ))}
                             </pre>
                           )}
                           {step.output && (
-                            <div
-                              className="px-3.5 py-2 text-xs font-mono"
-                              style={{ color: "var(--scylla-muted)" }}
+                            <pre
+                              className="px-3.5 py-2.5 text-xs font-mono whitespace-pre-wrap border-t max-h-56 overflow-y-auto"
+                              style={{
+                                borderColor: "var(--scylla-border)",
+                                color: "var(--scylla-muted)",
+                              }}
                             >
                               {step.output}
-                            </div>
+                            </pre>
                           )}
                         </div>
                       ))}
@@ -322,18 +387,39 @@ export function WorkspaceView() {
                             borderColor: "var(--scylla-border)",
                           }}
                         >
-                          <div className="aspect-video rounded-lg bg-gradient-to-br from-[#1E0B5C]/60 via-[#12121A] to-[#09090D] border border-white/10 flex flex-col items-center justify-center p-6 text-center gap-2">
-                            <span className="text-xs font-mono uppercase tracking-wider text-[#9466F4]">
-                              Auto-Managed {msg.mediaPreview.kind} Pipeline · Zero Node-Graphs
-                            </span>
-                            <p className="text-sm font-medium max-w-md">
-                              &ldquo;{msg.mediaPreview.prompt}&rdquo;
-                            </p>
-                            <p className="text-[11px] font-mono text-zinc-400">
-                              Aspect {msg.mediaPreview.aspect} · {msg.mediaPreview.steps} steps · Seed{" "}
-                              {msg.mediaPreview.seed}
-                            </p>
-                          </div>
+                          {msg.mediaPreview.dataUrl ? (
+                            <div className="space-y-2">
+                              <img
+                                src={msg.mediaPreview.dataUrl}
+                                alt={msg.mediaPreview.prompt}
+                                className="w-full rounded-lg border border-white/10"
+                              />
+                              <p className="text-[11px] font-mono text-zinc-400">
+                                Aspect {msg.mediaPreview.aspect} · {msg.mediaPreview.steps} steps · Seed{" "}
+                                {msg.mediaPreview.seed}
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="aspect-video rounded-lg bg-gradient-to-br from-[#1E0B5C]/60 via-[#12121A] to-[#09090D] border border-white/10 flex flex-col items-center justify-center p-6 text-center gap-2">
+                              <span className="text-xs font-mono uppercase tracking-wider text-[#9466F4]">
+                                {msg.mediaPreview.status === "rendering"
+                                  ? `Rendering ${msg.mediaPreview.kind} locally via ComfyUI...`
+                                  : `Auto-Managed ${msg.mediaPreview.kind} Pipeline · Zero Node-Graphs`}
+                              </span>
+                              <p className="text-sm font-medium max-w-md">
+                                &ldquo;{msg.mediaPreview.prompt}&rdquo;
+                              </p>
+                              <p className="text-[11px] font-mono text-zinc-400">
+                                Aspect {msg.mediaPreview.aspect} · {msg.mediaPreview.steps} steps · Seed{" "}
+                                {msg.mediaPreview.seed}
+                              </p>
+                              {msg.mediaPreview.errorText && (
+                                <p className="text-[11px] font-mono text-amber-400 max-w-md">
+                                  {msg.mediaPreview.errorText}
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -408,7 +494,7 @@ export function WorkspaceView() {
               className="w-full bg-transparent text-sm outline-none resize-none placeholder:text-zinc-500"
             />
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   onClick={toggleThreadUncensored}
@@ -422,36 +508,68 @@ export function WorkspaceView() {
                   Uncensored {thread.uncensoredMode ? "ON" : "OFF"}
                 </button>
 
-                {(thread.mode === "coding" || thread.mode === "agentic") && (
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg border"
-                    style={{
-                      borderColor: "var(--scylla-border)",
-                      color: "var(--scylla-muted)",
-                    }}
-                  >
-                    <FolderGit2 className="w-3 h-3" />
-                    {thread.workspacePath}
+                {isAgentic &&
+                  (editingWorkspace ? (
+                    <input
+                      autoFocus
+                      value={thread.workspacePath}
+                      onChange={(e) => setThreadWorkspacePath(e.target.value)}
+                      onBlur={() => setEditingWorkspace(false)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === "Escape") setEditingWorkspace(false);
+                      }}
+                      className="text-[11px] font-mono px-2 py-1 rounded-lg border bg-black/40 text-white outline-none w-56"
+                      style={{ borderColor: "var(--scylla-accent)" }}
+                    />
+                  ) : (
+                    <button
+                      onClick={() => setEditingWorkspace(true)}
+                      title="Click to change active local workspace directory"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg border cursor-pointer hover:bg-white/5"
+                      style={{
+                        borderColor: "var(--scylla-border)",
+                        color: "var(--scylla-muted)",
+                      }}
+                    >
+                      <FolderGit2 className="w-3 h-3" />
+                      {thread.workspacePath}
+                    </button>
+                  ))}
+
+                {isAgentic && mcpTools.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg bg-[#7440EC]/15 text-[#9466F4] border border-[#7440EC]/30">
+                    <Plug className="w-3 h-3" />
+                    {mcpTools.length} MCP tools
                   </span>
                 )}
               </div>
 
-              <button
-                onClick={() => void handleSubmit()}
-                disabled={generating || !prompt.trim()}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
-                style={{
-                  backgroundColor: "var(--scylla-accent)",
-                  color: "var(--scylla-accent-text)",
-                }}
-              >
-                {generating ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-                Run Local
-              </button>
+              {generating && activeStreamRequestId ? (
+                <button
+                  onClick={() => void stopGeneration()}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  onClick={() => void handleSubmit()}
+                  disabled={generating || !prompt.trim()}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
+                  style={{
+                    backgroundColor: "var(--scylla-accent)",
+                    color: "var(--scylla-accent-text)",
+                  }}
+                >
+                  {generating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  Run Local
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -87,6 +87,36 @@ export interface DetectedRuntime {
   loaded_models: string[];
 }
 
+export type SidecarKind = "llama_server" | "mlx_server" | "comfy_ui";
+
+export interface SidecarStatus {
+  kind: SidecarKind;
+  name: string;
+  supported: boolean;
+  installed: boolean;
+  running: boolean;
+  version: string | null;
+  binary_path: string | null;
+  endpoint: string;
+  pid: number | null;
+  active_model: string | null;
+  recommended_backend: string;
+  detail: string;
+}
+
+export interface SidecarProgressEvent {
+  kind: SidecarKind;
+  stage: string;
+  percent: number | null;
+  detail: string;
+}
+
+export interface DownloadProgressEvent {
+  filename: string;
+  downloaded: number;
+  total: number | null;
+}
+
 export interface LocalModelFile {
   filename: string;
   path: string;
@@ -94,14 +124,109 @@ export interface LocalModelFile {
   format: string;
 }
 
+export interface OpenAiToolFunction {
+  name: string;
+  arguments: string;
+}
+
+export interface OpenAiToolCall {
+  id: string;
+  type: "function";
+  function: OpenAiToolFunction;
+}
+
+export interface ChatMessagePayload {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_call_id?: string;
+  name?: string;
+  tool_calls?: OpenAiToolCall[];
+}
+
+export interface StreamChunkEvent {
+  request_id: string;
+  kind: "token" | "reasoning" | "done" | "error";
+  delta: string;
+  tokens_per_sec: number | null;
+  elapsed_ms: number;
+  tool_calls: OpenAiToolCall[];
+}
+
+export interface WorkspaceEntry {
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+}
+
+export interface SearchMatch {
+  path: string;
+  line_number: number;
+  line_text: string;
+}
+
+export interface FileDiffPreview {
+  path: string;
+  is_new_file: boolean;
+  unified_diff: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface ShellRunResult {
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  timed_out: boolean;
+}
+
+export type McpTransport = "stdio" | "http";
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  command?: string | null;
+  args: string[];
+  env: Record<string, string>;
+  url?: string | null;
+  enabled: boolean;
+}
+
+export interface McpToolInfo {
+  server_id: string;
+  server_name: string;
+  name: string;
+  qualified_name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+
+export interface McpToolCallResult {
+  server_id: string;
+  tool_name: string;
+  is_error: boolean;
+  content: string;
+}
+
 export interface AgentActionStep {
   id: string;
-  tool: "read_file" | "write_file" | "list_dir" | "run_shell" | "generate_media";
+  toolCallId?: string;
+  tool:
+    | "read_file"
+    | "write_file"
+    | "list_dir"
+    | "search_files"
+    | "run_shell"
+    | "mcp_tool"
+    | "generate_media";
   title: string;
   target: string;
-  status: "pending_approval" | "running" | "completed" | "rejected";
+  status: "pending_approval" | "running" | "completed" | "rejected" | "error";
   diffPreview?: string;
   output?: string;
+  rawArgs?: Record<string, unknown>;
+  mcpServerId?: string;
+  mcpToolName?: string;
 }
 
 export interface StudioMessage {
@@ -113,6 +238,8 @@ export interface StudioMessage {
   tokensPerSec?: number;
   elapsedMs?: number;
   createdAt: number;
+  streaming?: boolean;
+  requestId?: string;
   agentSteps?: AgentActionStep[];
   mediaPreview?: {
     kind: "image" | "video";
@@ -120,8 +247,9 @@ export interface StudioMessage {
     aspect: string;
     steps: number;
     seed: number;
-    status: "queued" | "rendering" | "ready";
+    status: "queued" | "rendering" | "ready" | "error";
     dataUrl?: string;
+    errorText?: string;
   };
 }
 

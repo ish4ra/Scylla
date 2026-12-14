@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
 } from "lucide-react";
 import { CURATED_MODELS } from "../lib/catalog";
@@ -31,12 +32,15 @@ export function ModelHubView() {
     hardware,
     installedModels,
     downloadingIds,
+    downloadProgress,
+    sidecarBusy,
     hfResults,
     hfSearching,
     hfError,
     searchHf,
     clearHfResults,
     downloadModel,
+    launchLlamaWithModel,
     selectModelForActiveSession,
     rescanHardware,
   } = useStudioStore();
@@ -78,7 +82,8 @@ export function ModelHubView() {
         if (bestForDevice && eligibility.tier === "too_heavy") return false;
 
         if (q) {
-          const hay = `${model.name} ${model.provider} ${model.hfRepo} ${model.description} ${model.tags.join(" ")}`.toLowerCase();
+          const hay =
+            `${model.name} ${model.provider} ${model.hfRepo} ${model.description} ${model.tags.join(" ")}`.toLowerCase();
           return hay.includes(q);
         }
         return true;
@@ -267,7 +272,8 @@ export function ModelHubView() {
           <div className="h-48 flex flex-col items-center justify-center text-center gap-2">
             <p className="text-sm font-medium">No models match the active filters.</p>
             <p className="text-xs" style={{ color: "var(--scylla-muted)" }}>
-              Try clicking <strong>Search HuggingFace</strong> or turning off &ldquo;Best for My Device&rdquo; to inspect heavier models.
+              Try clicking <strong>Search HuggingFace</strong> or turning off &ldquo;Best for My
+              Device&rdquo; to inspect heavier models.
             </p>
           </div>
         ) : (
@@ -275,6 +281,13 @@ export function ModelHubView() {
             {scoredModels.map(({ model, eligibility }) => {
               const isInstalled = installedModels.some((f) => f.filename === model.filename);
               const isDownloading = Boolean(downloadingIds[model.id]);
+              const prog = downloadProgress[model.filename];
+              const dlPct =
+                prog && prog.total && prog.total > 0
+                  ? Math.min(100, Math.round((prog.downloaded / prog.total) * 100))
+                  : null;
+              const isGguf = model.filename.toLowerCase().endsWith(".gguf");
+
               const budgetDenom = hardware.is_apple_silicon
                 ? hardware.total_ram_gb
                 : Math.max(hardware.primary_vram_gb, hardware.total_ram_gb);
@@ -341,7 +354,10 @@ export function ModelHubView() {
                   </div>
 
                   {/* Hardware Eligibility Pill + Memory Bar + Action */}
-                  <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: "var(--scylla-border)" }}>
+                  <div
+                    className="space-y-2.5 pt-2 border-t"
+                    style={{ borderColor: "var(--scylla-border)" }}
+                  >
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <TierBadge tier={eligibility.tier} mode={eligibility.execution_mode} />
                       <span
@@ -360,31 +376,50 @@ export function ModelHubView() {
                         <div className="h-1.5 rounded-full bg-white/8 overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
-                              eligibility.tier === "smooth"
-                                ? "bg-emerald-400"
-                                : eligibility.tier === "shape"
-                                  ? "bg-amber-400"
-                                  : "bg-rose-500"
+                              isDownloading && dlPct !== null
+                                ? "bg-[#7440EC]"
+                                : eligibility.tier === "smooth"
+                                  ? "bg-emerald-400"
+                                  : eligibility.tier === "shape"
+                                    ? "bg-amber-400"
+                                    : "bg-rose-500"
                             }`}
-                            style={{ width: `${barPct}%` }}
+                            style={{
+                              width: `${isDownloading && dlPct !== null ? dlPct : barPct}%`,
+                            }}
                           />
                         </div>
                         <div
                           className="text-[11px] mt-1 truncate"
                           style={{ color: "var(--scylla-muted)" }}
                         >
-                          {eligibility.summary}
+                          {isDownloading && dlPct !== null
+                            ? `Downloading ${model.filename}: ${dlPct}%`
+                            : eligibility.summary}
                         </div>
                       </div>
 
                       {isInstalled ? (
-                        <button
-                          onClick={() => selectModelForActiveSession(model)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
-                        >
-                          <Play className="w-3 h-3" />
-                          Use Model
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isGguf && (
+                            <button
+                              onClick={() => void launchLlamaWithModel(model)}
+                              disabled={Boolean(sidecarBusy.llama_server)}
+                              title="Start Scylla llama-server with this model and auto -ngl offload"
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer border border-[#7440EC]/40 bg-[#7440EC]/15 text-[#9466F4] hover:bg-[#7440EC]/25 transition disabled:opacity-50"
+                            >
+                              <Server className="w-3 h-3" />
+                              Load
+                            </button>
+                          )}
+                          <button
+                            onClick={() => selectModelForActiveSession(model)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
+                          >
+                            <Play className="w-3 h-3" />
+                            Use Model
+                          </button>
+                        </div>
                       ) : (
                         <button
                           onClick={() => void downloadModel(model)}
@@ -399,7 +434,7 @@ export function ModelHubView() {
                           {isDownloading ? (
                             <>
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              Downloading…
+                              {dlPct !== null ? `${dlPct}%` : "Downloading…"}
                             </>
                           ) : (
                             <>

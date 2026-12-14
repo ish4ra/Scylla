@@ -17,6 +17,7 @@ pub struct DownloadResult {
     pub filename: String,
     pub saved_path: String,
     pub bytes_written: u64,
+    pub resumed: bool,
 }
 
 pub fn list_installed_models() -> Result<Vec<LocalModelFile>, String> {
@@ -53,6 +54,20 @@ pub fn list_installed_models() -> Result<Vec<LocalModelFile>, String> {
     Ok(out)
 }
 
+pub fn delete_installed_model(filename: &str) -> Result<(), String> {
+    let safe_name = sanitize_filename(filename)?;
+    let dir = default_models_dir();
+    let target = dir.join(&safe_name);
+    if target.exists() {
+        std::fs::remove_file(&target).map_err(|e| format!("Failed deleting model: {}", e))?;
+    }
+    let part = dir.join(format!("{}.part", safe_name));
+    if part.exists() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Ok(())
+}
+
 pub fn sanitize_filename(name: &str) -> Result<String, String> {
     let clean = PathBuf::from(name)
         .file_name()
@@ -64,6 +79,7 @@ pub fn sanitize_filename(name: &str) -> Result<String, String> {
     Ok(clean)
 }
 
+/// Download a HuggingFace model weight with automatic HTTP Range resume on `.part` files.
 pub async fn download_model_file<F>(
     url: &str,
     filename: &str,
@@ -85,36 +101,71 @@ where
     let final_path = dir.join(&safe_name);
     let part_path = dir.join(format!("{}.part", safe_name));
 
+    let existing_bytes = tokio::fs::metadata(&part_path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+
     let client = reqwest::Client::builder()
-        .user_agent("Scylla-Studio/0.1")
+        .user_agent("Scylla-Studio/0.2")
         .build()
         .map_err(|e| format!("HTTP client init failed: {}", e))?;
 
-    let resp = client
-        .get(url)
+    let mut req_builder = client.get(url);
+    if existing_bytes > 0 {
+        req_builder = req_builder.header(reqwest::header::RANGE, format!("bytes={}-", existing_bytes));
+    }
+
+    let resp = req_builder
         .send()
         .await
         .map_err(|e| format!("Download request failed: {}", e))?;
 
-    if !resp.status().is_success() {
-        return Err(format!("HuggingFace returned HTTP {}", resp.status()));
+    let status = resp.status();
+    let resumed = existing_bytes > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
+
+    if !status.is_success() {
+        return Err(format!("HuggingFace returned HTTP {}", status));
     }
 
-    let total = resp.content_length();
-    let mut file = tokio::fs::File::create(&part_path)
-        .await
-        .map_err(|e| format!("Cannot create file: {}", e))?;
+    let total = if resumed {
+        resp.content_length().map(|rem| rem + existing_bytes)
+    } else {
+        resp.content_length()
+    };
 
-    let mut downloaded: u64 = 0;
+    let mut file = if resumed {
+        tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| format!("Cannot open partial file for resume: {}", e))?
+    } else {
+        tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| format!("Cannot create file: {}", e))?
+    };
+
+    let mut downloaded: u64 = if resumed { existing_bytes } else { 0 };
+    if resumed {
+        on_progress(downloaded, total);
+    }
+
     let mut stream = resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Stream read error: {}", e))?;
         file.write_all(&bytes)
             .await
             .map_err(|e| format!("Disk write error: {}", e))?;
         downloaded += bytes.len() as u64;
-        on_progress(downloaded, total);
+        if last_emit.elapsed() >= std::time::Duration::from_millis(120) {
+            on_progress(downloaded, total);
+            last_emit = std::time::Instant::now();
+        }
     }
+    on_progress(downloaded, total);
 
     file.flush()
         .await
@@ -129,6 +180,7 @@ where
         filename: safe_name,
         saved_path: final_path.to_string_lossy().to_string(),
         bytes_written: downloaded,
+        resumed,
     })
 }
 

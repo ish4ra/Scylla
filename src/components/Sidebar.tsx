@@ -69,7 +69,7 @@ export function Sidebar() {
                 className="text-[11px] font-mono mt-1 leading-none"
                 style={{ color: "var(--scylla-muted)" }}
               >
-                v0.1 · 100% local
+                v0.2 · 100% local
               </div>
             </div>
           </div>
