@@ -1,0 +1,552 @@
+import { useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  Flame,
+  FolderGit2,
+  Loader2,
+  Send,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
+import { CURATED_MODELS } from "../lib/catalog";
+import { evaluateEligibility, rankBestForDevice } from "../lib/eligibility";
+import { useStudioStore } from "../stores/useStudioStore";
+import { TierBadge } from "./ModelHubView";
+
+export function WorkspaceView() {
+  const {
+    threads,
+    activeThreadId,
+    hardware,
+    hfResults,
+    generating,
+    theme,
+    sendPrompt,
+    selectModelForActiveSession,
+    toggleThreadUncensored,
+  } = useStudioStore();
+
+  const [prompt, setPrompt] = useState("");
+  const [aspect, setAspect] = useState("16:9");
+  const [steps, setSteps] = useState(24);
+  const [expandedThink, setExpandedThink] = useState<Record<string, boolean>>({});
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+
+  const thread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
+  const allModels = [...CURATED_MODELS, ...hfResults];
+  const categoryModels = rankBestForDevice(
+    hardware,
+    allModels.filter(
+      (m) =>
+        m.category === thread.mode ||
+        m.secondaryCategories?.includes(thread.mode)
+    )
+  );
+  const activeModel =
+    allModels.find((m) => m.id === thread.modelId) ??
+    categoryModels[0]?.model ??
+    CURATED_MODELS[0];
+  const activeEligibility = evaluateEligibility(hardware, activeModel);
+
+  const isMedia = thread.mode === "image" || thread.mode === "video";
+
+  const handleSubmit = async () => {
+    if (!prompt.trim() || generating) return;
+    const text = prompt;
+    setPrompt("");
+    await sendPrompt(text, isMedia ? { aspect, steps, seed: Math.floor(Math.random() * 9999999) } : undefined);
+  };
+
+  return (
+    <div className="h-full flex overflow-hidden">
+      {/* Main Studio Pane */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Session Header */}
+        <header
+          className="px-5 py-3 border-b flex items-center justify-between gap-3 relative"
+          style={{ borderColor: "var(--scylla-border)" }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="text-[11px] font-mono uppercase px-2 py-0.5 rounded border"
+              style={{
+                backgroundColor: "var(--scylla-surface)",
+                borderColor: "var(--scylla-border)",
+                color: "var(--scylla-muted)",
+              }}
+            >
+              {thread.mode}
+            </span>
+            <h2 className="text-sm font-medium truncate">{thread.title}</h2>
+          </div>
+
+          {/* Model Quick Switcher Pill */}
+          <div className="relative">
+            <button
+              onClick={() => setModelPickerOpen((o) => !o)}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border cursor-pointer transition"
+              style={{
+                backgroundColor: "var(--scylla-surface)",
+                borderColor: "var(--scylla-border)",
+              }}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  activeEligibility.tier === "smooth"
+                    ? "bg-emerald-400"
+                    : activeEligibility.tier === "shape"
+                      ? "bg-amber-400"
+                      : "bg-rose-500"
+                }`}
+              />
+              <span className="font-medium max-w-44 truncate">{activeModel.name}</span>
+              {activeModel.uncensored && (
+                <span className="text-[10px] font-mono text-[#9466F4]">UNC</span>
+              )}
+              <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+            </button>
+
+            {modelPickerOpen && (
+              <div
+                className="absolute right-0 mt-2 w-80 max-h-80 overflow-y-auto rounded-xl border shadow-2xl p-1.5 z-30"
+                style={{
+                  backgroundColor: "var(--scylla-surface)",
+                  borderColor: "var(--scylla-border)",
+                }}
+              >
+                <div
+                  className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider"
+                  style={{ color: "var(--scylla-muted)" }}
+                >
+                  Best {thread.mode} models for your device
+                </div>
+                {categoryModels.map(({ model, eligibility }) => (
+                  <button
+                    key={model.id}
+                    onClick={() => {
+                      selectModelForActiveSession(model);
+                      setModelPickerOpen(false);
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium truncate flex items-center gap-1.5">
+                        {model.name}
+                        {model.uncensored && (
+                          <span className="text-[9px] font-mono px-1 rounded bg-[#7440EC]/25 text-[#9466F4]">
+                            UNC
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="text-[11px] font-mono"
+                        style={{ color: "var(--scylla-muted)" }}
+                      >
+                        {model.quant} · {eligibility.estimated_speed_label}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                        eligibility.tier === "smooth"
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : eligibility.tier === "shape"
+                            ? "bg-amber-500/15 text-amber-300"
+                            : "bg-rose-500/15 text-rose-400"
+                      }`}
+                    >
+                      {eligibility.tier === "too_heavy" ? "Heavy" : eligibility.tier}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </header>
+
+        {/* Messages & Artifacts Stream */}
+        <div className="flex-1 overflow-y-auto px-5 py-6">
+          <div className="max-w-3xl mx-auto space-y-5">
+            {thread.messages.length === 0 ? (
+              <div className="py-16 text-center space-y-3">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-black border border-white/10 p-2 flex items-center justify-center">
+                  <img
+                    src="/brand/scylla-mark.png"
+                    alt="Scylla"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <h3 className="text-base font-semibold tracking-tight">
+                  Scylla {thread.mode.charAt(0).toUpperCase() + thread.mode.slice(1)} Studio
+                </h3>
+                <p className="text-xs max-w-md mx-auto" style={{ color: "var(--scylla-muted)" }}>
+                  Zero setup. Active model:{" "}
+                  <span className="text-white/90 font-medium">{activeModel.name}</span> (
+                  {activeEligibility.estimated_speed_label}). Just type your prompt below.
+                </p>
+              </div>
+            ) : (
+              thread.messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={msg.role === "user" ? "flex justify-end" : "space-y-2.5"}
+                >
+                  {msg.role === "user" ? (
+                    <div
+                      className="max-w-[82%] rounded-2xl px-4 py-2.5 text-sm border"
+                      style={{
+                        backgroundColor: "var(--scylla-surface)",
+                        borderColor: "var(--scylla-border)",
+                      }}
+                    >
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 text-xs">
+                        <img
+                          src="/brand/scylla-mark.png"
+                          alt=""
+                          className="w-4 h-4 object-contain"
+                        />
+                        <span className="font-medium">{msg.modelName ?? "Scylla"}</span>
+                        {msg.tokensPerSec && (
+                          <span
+                            className="font-mono text-[11px]"
+                            style={{ color: "var(--scylla-muted)" }}
+                          >
+                            {msg.tokensPerSec} tok/s
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Collapsible Thinking Trace */}
+                      {msg.reasoning && (
+                        <div
+                          className="rounded-xl border overflow-hidden"
+                          style={{
+                            backgroundColor: "var(--scylla-surface)",
+                            borderColor: "var(--scylla-border)",
+                          }}
+                        >
+                          <button
+                            onClick={() =>
+                              setExpandedThink((s) => ({ ...s, [msg.id]: !s[msg.id] }))
+                            }
+                            className="w-full px-3 py-2 flex items-center gap-2 text-xs cursor-pointer"
+                            style={{ color: "var(--scylla-muted)" }}
+                          >
+                            {expandedThink[msg.id] ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                            <Sparkles className="w-3.5 h-3.5 text-[#9466F4]" />
+                            <span>Reasoning & Hardware Routing</span>
+                          </button>
+                          {expandedThink[msg.id] && (
+                            <div
+                              className="px-3.5 pb-3 text-xs font-mono leading-relaxed border-t pt-2.5"
+                              style={{
+                                borderColor: "var(--scylla-border)",
+                                color: "var(--scylla-muted)",
+                              }}
+                            >
+                              {msg.reasoning}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="text-sm leading-relaxed whitespace-pre-wrap">
+                        {msg.content}
+                      </div>
+
+                      {/* Agent / Coding Diff Cards */}
+                      {msg.agentSteps?.map((step) => (
+                        <div
+                          key={step.id}
+                          className="rounded-xl border overflow-hidden"
+                          style={{
+                            backgroundColor: "var(--scylla-surface)",
+                            borderColor: "var(--scylla-border)",
+                          }}
+                        >
+                          <div
+                            className="px-3.5 py-2 border-b flex items-center justify-between text-xs"
+                            style={{ borderColor: "var(--scylla-border)" }}
+                          >
+                            <div className="flex items-center gap-2 font-mono">
+                              <Terminal className="w-3.5 h-3.5 text-[#9466F4]" />
+                              <span>{step.title}</span>
+                              <span style={{ color: "var(--scylla-muted)" }}>
+                                · {step.target}
+                              </span>
+                            </div>
+                            {step.status === "pending_approval" && (
+                              <div className="flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                  <Check className="w-3 h-3" /> Approve
+                                </span>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/5 text-zinc-400 border border-white/10">
+                                  <X className="w-3 h-3" /> Reject
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          {step.diffPreview && (
+                            <pre className="p-3 text-xs font-mono overflow-x-auto leading-relaxed bg-black/30 text-zinc-300">
+                              {step.diffPreview}
+                            </pre>
+                          )}
+                          {step.output && (
+                            <div
+                              className="px-3.5 py-2 text-xs font-mono"
+                              style={{ color: "var(--scylla-muted)" }}
+                            >
+                              {step.output}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+
+                      {/* Zero-Node-Graph Image / Video Output Card */}
+                      {msg.mediaPreview && (
+                        <div
+                          className="rounded-xl border p-4 space-y-3"
+                          style={{
+                            backgroundColor: "var(--scylla-surface)",
+                            borderColor: "var(--scylla-border)",
+                          }}
+                        >
+                          <div className="aspect-video rounded-lg bg-gradient-to-br from-[#1E0B5C]/60 via-[#12121A] to-[#09090D] border border-white/10 flex flex-col items-center justify-center p-6 text-center gap-2">
+                            <span className="text-xs font-mono uppercase tracking-wider text-[#9466F4]">
+                              Auto-Managed {msg.mediaPreview.kind} Pipeline · Zero Node-Graphs
+                            </span>
+                            <p className="text-sm font-medium max-w-md">
+                              &ldquo;{msg.mediaPreview.prompt}&rdquo;
+                            </p>
+                            <p className="text-[11px] font-mono text-zinc-400">
+                              Aspect {msg.mediaPreview.aspect} · {msg.mediaPreview.steps} steps · Seed{" "}
+                              {msg.mediaPreview.seed}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Prompt Composer */}
+        <div className="px-5 pb-5 pt-2">
+          <div
+            className="max-w-3xl mx-auto rounded-2xl border p-3 space-y-2.5"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            {isMedia && (
+              <div
+                className="flex flex-wrap items-center gap-3 pb-2 border-b text-xs"
+                style={{ borderColor: "var(--scylla-border)", color: "var(--scylla-muted)" }}
+              >
+                <label className="flex items-center gap-1.5">
+                  Aspect
+                  <select
+                    value={aspect}
+                    onChange={(e) => setAspect(e.target.value)}
+                    className="bg-black/30 border border-white/10 rounded px-2 py-0.5 text-xs text-white"
+                  >
+                    <option value="16:9">16:9</option>
+                    <option value="1:1">1:1</option>
+                    <option value="9:16">9:16</option>
+                    <option value="4:3">4:3</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5">
+                  Steps
+                  <input
+                    type="number"
+                    min={4}
+                    max={50}
+                    value={steps}
+                    onChange={(e) => setSteps(Number(e.target.value))}
+                    className="w-14 bg-black/30 border border-white/10 rounded px-2 py-0.5 text-xs text-white"
+                  />
+                </label>
+                <span className="font-mono text-[11px] ml-auto">
+                  Auto ComfyUI / mflux Sidecar
+                </span>
+              </div>
+            )}
+
+            <textarea
+              rows={2}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSubmit();
+                }
+              }}
+              placeholder={
+                isMedia
+                  ? `Describe the ${thread.mode} you want to generate locally...`
+                  : thread.mode === "coding"
+                    ? "Ask Scylla to inspect files, refactor code, generate diffs, or run tests..."
+                    : "Message Scylla locally (Shift+Enter for new line)..."
+              }
+              className="w-full bg-transparent text-sm outline-none resize-none placeholder:text-zinc-500"
+            />
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  onClick={toggleThreadUncensored}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                    thread.uncensoredMode
+                      ? "bg-[#7440EC]/20 border-[#7440EC]/50 text-[#9466F4]"
+                      : "border-white/10 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  Uncensored {thread.uncensoredMode ? "ON" : "OFF"}
+                </button>
+
+                {(thread.mode === "coding" || thread.mode === "agentic") && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg border"
+                    style={{
+                      borderColor: "var(--scylla-border)",
+                      color: "var(--scylla-muted)",
+                    }}
+                  >
+                    <FolderGit2 className="w-3 h-3" />
+                    {thread.workspacePath}
+                  </span>
+                )}
+              </div>
+
+              <button
+                onClick={() => void handleSubmit()}
+                disabled={generating || !prompt.trim()}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor: "var(--scylla-accent)",
+                  color: "var(--scylla-accent-text)",
+                }}
+              >
+                {generating ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                Run Local
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Optional Right Hardware & Model Inspector Pane */}
+      {theme.showInspector && (
+        <aside
+          className="hidden lg:flex w-72 shrink-0 border-l flex-col p-4 space-y-4 overflow-y-auto"
+          style={{
+            backgroundColor: "var(--scylla-sidebar)",
+            borderColor: "var(--scylla-border)",
+          }}
+        >
+          <div className="space-y-2">
+            <div
+              className="text-[11px] font-mono uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: "var(--scylla-muted)" }}
+            >
+              <Cpu className="w-3.5 h-3.5" /> Active Eligibility
+            </div>
+            <div
+              className="rounded-xl p-3 border space-y-2"
+              style={{
+                backgroundColor: "var(--scylla-surface)",
+                borderColor: "var(--scylla-border)",
+              }}
+            >
+              <div className="text-xs font-semibold">{activeModel.name}</div>
+              <TierBadge
+                tier={activeEligibility.tier}
+                mode={activeEligibility.execution_mode}
+              />
+              <div
+                className="text-[11px] leading-relaxed"
+                style={{ color: "var(--scylla-muted)" }}
+              >
+                {activeEligibility.summary}
+              </div>
+              <div className="text-[11px] font-mono pt-1 border-t border-white/5 flex justify-between">
+                <span style={{ color: "var(--scylla-muted)" }}>Est. Speed</span>
+                <span>{activeEligibility.estimated_speed_label}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div
+              className="text-[11px] font-mono uppercase tracking-wider"
+              style={{ color: "var(--scylla-muted)" }}
+            >
+              Best {thread.mode} Picks
+            </div>
+            <div className="space-y-1.5">
+              {categoryModels.slice(0, 4).map(({ model, eligibility }) => (
+                <button
+                  key={model.id}
+                  onClick={() => selectModelForActiveSession(model)}
+                  className="w-full text-left p-2.5 rounded-xl border transition cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      model.id === activeModel.id
+                        ? "var(--scylla-accent-soft)"
+                        : "var(--scylla-surface)",
+                    borderColor:
+                      model.id === activeModel.id
+                        ? "var(--scylla-accent)"
+                        : "var(--scylla-border)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium truncate">{model.name}</span>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        eligibility.tier === "smooth"
+                          ? "bg-emerald-400"
+                          : eligibility.tier === "shape"
+                            ? "bg-amber-400"
+                            : "bg-rose-500"
+                      }`}
+                    />
+                  </div>
+                  <div
+                    className="text-[11px] font-mono mt-1 flex items-center justify-between"
+                    style={{ color: "var(--scylla-muted)" }}
+                  >
+                    <span>{eligibility.estimated_speed_label}</span>
+                    {model.uncensored && <span className="text-[#9466F4]">Uncensored</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}

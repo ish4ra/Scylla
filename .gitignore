@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local runtime & downloaded models
+.scylla/
+models/
+*.gguf
+*.safetensors
+*.env
+.env.local

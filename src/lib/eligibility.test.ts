@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { CURATED_MODELS } from "./catalog";
+import { evaluateEligibility, rankBestForDevice } from "./eligibility";
+import { detectCategory, detectUncensored } from "./huggingface";
+import { SIMULATION_PROFILES } from "./tauriBridge";
+
+describe("Scylla Hardware Eligibility Engine", () => {
+  it("classifies 3B model as Smooth (Full GPU) and 4B 16K as Smooth on GTX 1650 Super 4GB", () => {
+    const hw = SIMULATION_PROFILES["win-gtx1650s"];
+    const qwen3b = CURATED_MODELS.find((m) => m.id === "qwen2.5-coder-3b-fast")!;
+    const res3b = evaluateEligibility(hw, qwen3b);
+    expect(res3b.tier).toBe("smooth");
+    expect(res3b.execution_mode).toBe("full_gpu");
+
+    const qwen4b = CURATED_MODELS.find((m) => m.id === "qwen3-4b-abliterated")!;
+    const res4b = evaluateEligibility(hw, qwen4b);
+    expect(res4b.tier).toBe("smooth");
+  });
+
+  it("classifies 8B model as Shape (Hybrid GPU+RAM offload) on 4GB VRAM + 32GB RAM", () => {
+    const hw = SIMULATION_PROFILES["win-gtx1650s"];
+    const hermes8b = CURATED_MODELS.find((m) => m.id === "hermes-3-llama-3.1-8b")!;
+    const res = evaluateEligibility(hw, hermes8b);
+    expect(res.tier).toBe("shape");
+    expect(res.execution_mode).toBe("hybrid_offload");
+    expect(res.recommended_gpu_layers).toBeGreaterThan(0);
+  });
+
+  it("classifies 8B model as Smooth (Unified Memory) on Apple M1 16GB", () => {
+    const hw = SIMULATION_PROFILES["mac-m1-16"];
+    const hermes8b = CURATED_MODELS.find((m) => m.id === "hermes-3-llama-3.1-8b")!;
+    const res = evaluateEligibility(hw, hermes8b);
+    expect(res.tier).toBe("smooth");
+    expect(res.execution_mode).toBe("unified_memory");
+  });
+
+  it("ranks Smooth models ahead of Shape and Too Heavy for Best-for-My-Device", () => {
+    const hw = SIMULATION_PROFILES["win-gtx1650s"];
+    const ranked = rankBestForDevice(hw, CURATED_MODELS);
+    const tiers = ranked.map((r) => r.eligibility.tier);
+    const firstShape = tiers.indexOf("shape");
+    const lastSmooth = tiers.lastIndexOf("smooth");
+    expect(lastSmooth).toBeLessThan(firstShape);
+  });
+
+  it("detects abliterated / uncensored HuggingFace repos and categories accurately", () => {
+    expect(detectUncensored("mlabonne/Qwen3-8B-abliterated-GGUF")).toBe(true);
+    expect(detectUncensored("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF")).toBe(false);
+    expect(detectCategory("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF")).toBe("coding");
+    expect(detectCategory("Wan-AI/Wan2.1-T2V-1.3B", "text-to-video")).toBe("video");
+  });
+});

@@ -1,0 +1,25 @@
+[workspace]
+members = [".", "crates/scylla-core"]
+resolver = "2"
+
+[package]
+name = "scylla"
+version = "0.1.0"
+description = "Scylla — All-in-one local, uncensored AI Agent Studio"
+authors = ["Ishara Lakshan <ishara@tuta.io>"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "scylla_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+scylla-core = { path = "crates/scylla-core" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
