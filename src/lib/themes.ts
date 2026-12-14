@@ -12,24 +12,42 @@ export interface ThemePalette {
   text: string;
   muted: string;
   accent: string;
+  accentHover: string;
   accentSoft: string;
   accentText: string;
+  secondary: string;
 }
 
 /**
- * Approved Scylla brand ribbon palette tokens (exact):
- * Deepest shadow: #1E0B5C
- * Inside faces:   #3519A6
- * Outer faces:    #5328D6
- * Front face:     #7440EC
- * Highlight:      #9466F4
+ * Exact approved Scylla Aurora brand palette tokens:
+ * Background:           #000000
+ * Deep teal shadow:     #0D4A4B (16%)
+ * Teal back strands:    #205E73 (16%)
+ * Teal-blue transition: #2A89A0 (9%)  — Secondary accent (links, running locally dot)
+ * Indigo transition:    #544BC8 (11%)
+ * Violet front strands: #8162E8 (23%) — Primary (buttons, active tab)
+ * Violet highlight:     #A688F3 (24%) — Hover or glow
+ * Source build pair:    Teal #0F766E (back) + Violet #8B5CF6 (front)
  */
+export const SCYLLA_AURORA_TOKENS = {
+  background: "#000000",
+  deepTealShadow: "#0D4A4B",
+  tealBackStrands: "#205E73",
+  tealBlueTransition: "#2A89A0",
+  indigoTransition: "#544BC8",
+  violetFrontStrands: "#8162E8",
+  violetHighlight: "#A688F3",
+  sourceTeal: "#0F766E",
+  sourceViolet: "#8B5CF6",
+} as const;
+
+/** Backwards-compatible alias kept for any existing imports */
 export const SCYLLA_RIBBON_TOKENS = {
-  deepestShadow: "#1E0B5C",
-  insideFaces: "#3519A6",
-  outerFaces: "#5328D6",
-  frontFace: "#7440EC",
-  lightestHighlight: "#9466F4",
+  deepestShadow: SCYLLA_AURORA_TOKENS.deepTealShadow,
+  insideFaces: SCYLLA_AURORA_TOKENS.tealBackStrands,
+  outerFaces: SCYLLA_AURORA_TOKENS.indigoTransition,
+  frontFace: SCYLLA_AURORA_TOKENS.violetFrontStrands,
+  lightestHighlight: SCYLLA_AURORA_TOKENS.violetHighlight,
 } as const;
 
 export const THEME_PRESETS: Record<ThemePresetId, ThemePalette> = {
@@ -45,38 +63,44 @@ export const THEME_PRESETS: Record<ThemePresetId, ThemePalette> = {
     text: "#E4E4E7",
     muted: "#8E93A0",
     accent: "#E4E4E7",
+    accentHover: "#FFFFFF",
     accentSoft: "rgba(228, 228, 231, 0.10)",
     accentText: "#0C0D10",
+    secondary: SCYLLA_AURORA_TOKENS.tealBlueTransition,
   },
   "scylla-violet": {
     id: "scylla-violet",
-    name: "Scylla Violet",
-    subtitle: "Signature Scylla OLED + #7440EC ribbon palette",
-    canvas: "#090910",
-    sidebar: "#0D0C17",
-    surface: "#141224",
-    surfaceHover: "#1B1830",
-    border: "#2A2444",
-    text: "#F1EFFA",
-    muted: "#9890B3",
-    accent: SCYLLA_RIBBON_TOKENS.frontFace,
-    accentSoft: "rgba(116, 64, 236, 0.16)",
+    name: "Scylla Aurora",
+    subtitle: "Signature OLED + #8162E8 Violet & #2A89A0 Teal",
+    canvas: "#06080D",
+    sidebar: "#0A0D14",
+    surface: "#101520",
+    surfaceHover: "#161D2C",
+    border: "#205E73",
+    text: "#F2F0FA",
+    muted: "#95A2B5",
+    accent: SCYLLA_AURORA_TOKENS.violetFrontStrands,
+    accentHover: SCYLLA_AURORA_TOKENS.violetHighlight,
+    accentSoft: "rgba(129, 98, 232, 0.18)",
     accentText: "#FFFFFF",
+    secondary: SCYLLA_AURORA_TOKENS.tealBlueTransition,
   },
   "obsidian-cyan": {
     id: "obsidian-cyan",
-    name: "Obsidian Cyan",
-    subtitle: "High-contrast Antigravity telemetry vibe",
-    canvas: "#090D14",
-    sidebar: "#0C121D",
-    surface: "#111827",
-    surfaceHover: "#182235",
-    border: "#1F2D42",
-    text: "#E6EEF8",
-    muted: "#8899B0",
-    accent: "#22D3EE",
-    accentSoft: "rgba(34, 211, 238, 0.14)",
-    accentText: "#06131A",
+    name: "Aurora Deep Teal",
+    subtitle: "Deep #0D4A4B & #2A89A0 telemetry contrast",
+    canvas: "#050B0E",
+    sidebar: "#081216",
+    surface: "#0D1A20",
+    surfaceHover: "#13242C",
+    border: "#205E73",
+    text: "#E8F4F7",
+    muted: "#88A4B0",
+    accent: SCYLLA_AURORA_TOKENS.tealBlueTransition,
+    accentHover: "#46ACC4",
+    accentSoft: "rgba(42, 137, 160, 0.18)",
+    accentText: "#041014",
+    secondary: SCYLLA_AURORA_TOKENS.violetHighlight,
   },
 };
 
@@ -86,6 +110,7 @@ export function resolveTheme(config: ThemeConfig): ThemePalette {
   return {
     ...base,
     accent: config.customAccent,
+    accentHover: config.customAccent,
     accentSoft: `${config.customAccent}24`,
     accentText: "#FFFFFF",
   };
@@ -102,6 +127,8 @@ export function applyThemeCssVars(config: ThemeConfig): void {
   root.style.setProperty("--scylla-text", palette.text);
   root.style.setProperty("--scylla-muted", palette.muted);
   root.style.setProperty("--scylla-accent", palette.accent);
+  root.style.setProperty("--scylla-accent-hover", palette.accentHover);
   root.style.setProperty("--scylla-accent-soft", palette.accentSoft);
   root.style.setProperty("--scylla-accent-text", palette.accentText);
+  root.style.setProperty("--scylla-secondary", palette.secondary);
 }

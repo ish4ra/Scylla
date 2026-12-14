@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-label="Scylla Live Signal Architecture Topology">
+  <defs>
+    <linearGradient id="topoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#030508"/>
+      <stop offset="100%" stop-color="#090814"/>
+    </linearGradient>
+    <linearGradient id="coreStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2A89A0"/>
+      <stop offset="50%" stop-color="#544BC8"/>
+      <stop offset="100%" stop-color="#A688F3"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#205E73" stroke-opacity="0.12" stroke-width="0.7"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  </style>
+
+  <rect x="1" y="1" width="1198" height="428" rx="18" fill="url(#topoBg)" stroke="#205E73" stroke-opacity="0.6" stroke-width="1.2"/>
+  <rect x="1" y="1" width="1198" height="428" rx="18" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <text x="32" y="34" fill="#A688F3" font-size="11" font-weight="700" letter-spacing="1.8" class="mono">SYSTEM TOPOLOGY · LIVE SIGNAL ROUTING</text>
+  <text x="1168" y="34" text-anchor="end" fill="#2A89A0" font-size="10.5" letter-spacing="1" class="mono">100% LOCALHOST · ZERO TELEMETRY</text>
+  <line x1="24" y1="48" x2="1176" y2="48" stroke="#205E73" stroke-opacity="0.4"/>
+
+  <!-- Circuit Traces -->
+  <g fill="none" stroke-width="2" stroke-linecap="round">
+    <!-- UI -> Tauri Core -->
+    <path id="traceUiCore" d="M 308 160 L 420 160" stroke="#8162E8" stroke-opacity="0.65"/>
+    <path id="traceCoreUi" d="M 420 265 L 308 265" stroke="#2A89A0" stroke-opacity="0.65"/>
+
+    <!-- Core -> Llama Server -->
+    <path id="traceLlama" d="M 754 135 L 820 135 L 820 112 L 878 112" stroke="#8162E8" stroke-opacity="0.65"/>
+    <!-- Core -> MLX -->
+    <path id="traceMlx" d="M 754 195 L 878 195" stroke="#A688F3" stroke-opacity="0.65"/>
+    <!-- Core -> ComfyUI -->
+    <path id="traceComfy" d="M 754 255 L 820 255 L 820 278 L 878 278" stroke="#2A89A0" stroke-opacity="0.65"/>
+    <!-- Core -> MCP -->
+    <path id="traceMcp" d="M 754 315 L 800 315 L 800 356 L 878 356" stroke="#0F766E" stroke-opacity="0.8"/>
+  </g>
+
+  <!-- Animated Data Packets Traveling Along Circuit Traces -->
+  <g filter="url(#glow)">
+    <circle r="4" fill="#A688F3">
+      <animateMotion dur="2.0s" repeatCount="indefinite" path="M 308 160 L 420 160"/>
+    </circle>
+    <circle r="4" fill="#2A89A0">
+      <animateMotion dur="1.8s" repeatCount="indefinite" path="M 420 265 L 308 265"/>
+    </circle>
+    <circle r="4" fill="#8162E8">
+      <animateMotion dur="2.2s" repeatCount="indefinite" path="M 754 135 L 820 135 L 820 112 L 878 112"/>
+    </circle>
+    <circle r="3.8" fill="#A688F3">
+      <animateMotion dur="2.5s" repeatCount="indefinite" path="M 754 195 L 878 195"/>
+    </circle>
+    <circle r="4" fill="#2A89A0">
+      <animateMotion dur="2.6s" repeatCount="indefinite" path="M 754 255 L 820 255 L 820 278 L 878 278"/>
+    </circle>
+    <circle r="3.8" fill="#2A89A0">
+      <animateMotion dur="2.8s" repeatCount="indefinite" path="M 754 315 L 800 315 L 800 356 L 878 356"/>
+    </circle>
+  </g>
+
+  <!-- Column 1: Frontend Studio UI -->
+  <g transform="translate(32, 76)">
+    <rect x="0" y="0" width="276" height="316" rx="14" fill="#0B0F17" stroke="#205E73" stroke-width="1.2"/>
+    <text x="18" y="28" fill="#A688F3" font-size="11" font-weight="700" letter-spacing="1" class="mono">01 · STUDIO FRONTEND</text>
+    <text x="18" y="47" fill="#8E93A0" font-size="11" class="sans">React 19 · Tailwind v4 · Zustand</text>
+    <line x1="16" y1="60" x2="260" y2="60" stroke="#205E73" stroke-opacity="0.35"/>
+
+    <rect x="16" y="74" width="244" height="44" rx="8" fill="#111622" stroke="#8162E8" stroke-opacity="0.5"/>
+    <text x="28" y="93" fill="#E4E4E7" font-size="12" font-weight="600" class="sans">Workspace &amp; Agent Studio</text>
+    <text x="28" y="109" fill="#8E93A0" font-size="10.5" class="mono">Live SSE · &lt;think&gt; · Diff Gates</text>
+
+    <rect x="16" y="130" width="244" height="44" rx="8" fill="#111622" stroke="#2A89A0" stroke-opacity="0.5"/>
+    <text x="28" y="149" fill="#E4E4E7" font-size="12" font-weight="600" class="sans">Model Hub (FOSS + HF Live)</text>
+    <text x="28" y="165" fill="#8E93A0" font-size="10.5" class="mono">Smooth / Shape · HTTP Resume</text>
+
+    <rect x="16" y="186" width="244" height="44" rx="8" fill="#111622" stroke="#205E73" stroke-opacity="0.7"/>
+    <text x="28" y="205" fill="#E4E4E7" font-size="12" font-weight="600" class="sans">Sidecar &amp; MCP Control</text>
+    <text x="28" y="221" fill="#8E93A0" font-size="10.5" class="mono">1-Click Provision · Tool Discovery</text>
+
+    <rect x="16" y="242" width="244" height="54" rx="8" fill="#071216" stroke="#0D4A4B"/>
+    <text x="28" y="263" fill="#2A89A0" font-size="10.5" font-weight="700" class="mono">TAURI EVENT SUBSCRIPTIONS</text>
+    <text x="28" y="281" fill="#8E93A0" font-size="10" class="mono">chat-stream · sidecar · download</text>
+  </g>
+
+  <!-- Column 2: Tauri v2 + scylla-core Rust Engine -->
+  <g transform="translate(420, 76)">
+    <rect x="0" y="0" width="334" height="316" rx="14" fill="#0B0D18" stroke="url(#coreStroke)" stroke-width="1.6"/>
+    <text x="20" y="28" fill="#FFFFFF" font-size="11.5" font-weight="700" letter-spacing="1.1" class="mono">02 · TAURI v2 + SCYLLA-CORE (RUST)</text>
+    <text x="20" y="47" fill="#A688F3" font-size="11" class="mono">28 IPC Commands · Zero-Copy Native Host</text>
+    <line x1="18" y1="60" x2="316" y2="60" stroke="#544BC8" stroke-opacity="0.45"/>
+
+    <g transform="translate(18, 74)" class="mono" font-size="11">
+      <rect x="0" y="0" width="298" height="36" rx="8" fill="#121426" stroke="#544BC8" stroke-opacity="0.5"/>
+      <text x="12" y="15" fill="#E4E4E7" font-weight="600">hardware.rs + eligibility.rs</text>
+      <text x="12" y="29" fill="#8E93A0" font-size="9.5">CUDA / Metal / ROCm / Vulkan · -ngl solver</text>
+
+      <rect x="0" y="46" width="298" height="36" rx="8" fill="#121426" stroke="#8162E8" stroke-opacity="0.6"/>
+      <text x="12" y="61" fill="#E4E4E7" font-weight="600">engine.rs (SSE + Tool Parser)</text>
+      <text x="12" y="75" fill="#8E93A0" font-size="9.5">StreamThinkSplitter · OpenAI + XML &lt;tool_call&gt;</text>
+
+      <rect x="0" y="92" width="298" height="36" rx="8" fill="#0A171C" stroke="#2A89A0" stroke-opacity="0.6"/>
+      <text x="12" y="107" fill="#E4E4E7" font-weight="600">sidecars.rs + downloads.rs</text>
+      <text x="12" y="121" fill="#8E93A0" font-size="9.5">Zip-Slip safe extract · Range resume · PID mgmt</text>
+
+      <rect x="0" y="138" width="298" height="36" rx="8" fill="#0E1520" stroke="#205E73" stroke-opacity="0.8"/>
+      <text x="12" y="153" fill="#E4E4E7" font-weight="600">agent_tools.rs (Workspace Sandbox)</text>
+      <text x="12" y="167" fill="#8E93A0" font-size="9.5">Canonical path guard · Unified diffs · 60s shell</text>
+
+      <rect x="0" y="184" width="298" height="36" rx="8" fill="#091618" stroke="#0F766E" stroke-opacity="0.8"/>
+      <text x="12" y="199" fill="#E4E4E7" font-weight="600">mcp.rs (JSON-RPC 2.0 Client)</text>
+      <text x="12" y="213" fill="#8E93A0" font-size="9.5">stdio + Streamable HTTP · ~/.scylla/mcp_servers</text>
+    </g>
+  </g>
+
+  <!-- Column 3: Auto-Managed Sidecars & MCP -->
+  <g transform="translate(878, 76)">
+    <!-- llama-server -->
+    <rect x="0" y="0" width="290" height="70" rx="12" fill="#0F1020" stroke="#8162E8" stroke-width="1.2"/>
+    <text x="16" y="24" fill="#A688F3" font-size="11.5" font-weight="700" class="mono">llama-server :11439</text>
+    <text x="16" y="42" fill="#E4E4E7" font-size="11" class="sans">GGUF Local LLMs · --jinja tools</text>
+    <text x="16" y="58" fill="#8E93A0" font-size="9.5" class="mono">CUDA (+cudart) · Vulkan · Metal · CPU</text>
+
+    <!-- MLX -->
+    <rect x="0" y="84" width="290" height="70" rx="12" fill="#101022" stroke="#544BC8" stroke-width="1.2"/>
+    <text x="16" y="108" fill="#A688F3" font-size="11.5" font-weight="700" class="mono">Apple MLX :11440</text>
+    <text x="16" y="126" fill="#E4E4E7" font-size="11" class="sans">Native M1/M2/M3/M4 Unified Memory</text>
+    <text x="16" y="142" fill="#8E93A0" font-size="9.5" class="mono">Isolated venv · mlx_lm.server</text>
+
+    <!-- ComfyUI -->
+    <rect x="0" y="168" width="290" height="70" rx="12" fill="#08161A" stroke="#2A89A0" stroke-width="1.2"/>
+    <text x="16" y="192" fill="#2A89A0" font-size="11.5" font-weight="700" class="mono">ComfyUI Headless :8188</text>
+    <text x="16" y="210" fill="#E4E4E7" font-size="11" class="sans">Zero-Node-Graph Image &amp; Video AI</text>
+    <text x="16" y="226" fill="#8E93A0" font-size="9.5" class="mono">Auto --lowvram · /prompt + /view PNG</text>
+
+    <!-- MCP -->
+    <rect x="0" y="252" width="290" height="64" rx="12" fill="#071314" stroke="#0F766E" stroke-width="1.2"/>
+    <text x="16" y="276" fill="#2A89A0" font-size="11.5" font-weight="700" class="mono">External MCP Servers</text>
+    <text x="16" y="294" fill="#E4E4E7" font-size="11" class="sans">Filesystem · GitHub · SQLite · HTTP</text>
+  </g>
+
+  <!-- Edge Labels -->
+  <text x="364" y="150" text-anchor="middle" fill="#A688F3" font-size="9.5" class="mono">IPC Invoke</text>
+  <text x="364" y="284" text-anchor="middle" fill="#2A89A0" font-size="9.5" class="mono">Live SSE</text>
+</svg>

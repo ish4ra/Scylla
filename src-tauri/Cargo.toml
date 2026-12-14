@@ -5,7 +5,7 @@ resolver = "2"
 [package]
 name = "scylla"
 version = "0.2.0"
-description = "Scylla — All-in-one local, uncensored AI Agent Studio"
+description = "Scylla — Zero-setup desktop studio for uncensored local LLMs & multimodal AI"
 authors = ["Ishara Lakshan <ishara@tuta.io>"]
 license = "MIT"
 edition = "2021"

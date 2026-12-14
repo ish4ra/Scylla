@@ -14,17 +14,17 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { SCYLLA_RIBBON_TOKENS, THEME_PRESETS } from "../lib/themes";
+import { SCYLLA_AURORA_TOKENS, THEME_PRESETS } from "../lib/themes";
 import { isTauriDesktop, SIMULATION_PROFILES } from "../lib/tauriBridge";
 import { useStudioStore } from "../stores/useStudioStore";
 import type { McpTransport, ThemePresetId } from "../types/scylla";
 
 const QUICK_ACCENTS = [
   { label: "Default", value: null },
-  { label: "Scylla Violet", value: SCYLLA_RIBBON_TOKENS.frontFace },
-  { label: "Ribbon Highlight", value: SCYLLA_RIBBON_TOKENS.lightestHighlight },
-  { label: "Electric Cyan", value: "#22D3EE" },
-  { label: "Emerald", value: "#10B981" },
+  { label: "Aurora Violet", value: SCYLLA_AURORA_TOKENS.violetFrontStrands },
+  { label: "Violet Glow", value: SCYLLA_AURORA_TOKENS.violetHighlight },
+  { label: "Aurora Teal", value: SCYLLA_AURORA_TOKENS.tealBlueTransition },
+  { label: "Indigo", value: SCYLLA_AURORA_TOKENS.indigoTransition },
   { label: "Silver", value: "#E4E4E7" },
 ];
 
@@ -105,7 +105,7 @@ export function SettingsCustomizerView() {
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Server className="w-4 h-4 text-[#9466F4]" />
+                <Server className="w-4 h-4 text-[#A688F3]" />
                 Auto-Managed Sidecar Runtimes
               </div>
               <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
@@ -150,7 +150,7 @@ export function SettingsCustomizerView() {
                             sc.running
                               ? "bg-emerald-500/15 text-emerald-400"
                               : sc.installed
-                                ? "bg-[#7440EC]/20 text-[#9466F4]"
+                                ? "bg-[#8162E8]/20 text-[#A688F3]"
                                 : "bg-white/5 text-zinc-400"
                           }`}
                         >
@@ -259,11 +259,11 @@ export function SettingsCustomizerView() {
                     <div className="space-y-1 pt-1">
                       <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-[#7440EC] transition-all"
+                          className="h-full bg-[#8162E8] transition-all"
                           style={{ width: `${Math.round(prog.percent ?? 25)}%` }}
                         />
                       </div>
-                      <div className="text-[11px] font-mono text-[#9466F4]">{prog.detail}</div>
+                      <div className="text-[11px] font-mono text-[#A688F3]">{prog.detail}</div>
                     </div>
                   )}
                 </div>
@@ -283,7 +283,7 @@ export function SettingsCustomizerView() {
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Plug className="w-4 h-4 text-[#9466F4]" />
+                <Plug className="w-4 h-4 text-[#A688F3]" />
                 MCP Tool Servers (Model Context Protocol)
               </div>
               <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
@@ -535,19 +535,26 @@ export function SettingsCustomizerView() {
                 type="checkbox"
                 checked={theme.showInspector}
                 onChange={(e) => updateTheme({ showInspector: e.target.checked })}
-                className="accent-[#7440EC]"
+                className="accent-[#8162E8]"
               />
               Show Right Eligibility Inspector
             </label>
           </div>
 
-          {/* Exact Brand Ribbon Token Reference */}
+          {/* Exact Scylla Aurora Brand Token Reference */}
           <div
             className="pt-3 border-t flex flex-wrap items-center gap-2 text-[11px] font-mono"
             style={{ borderColor: "var(--scylla-border)", color: "var(--scylla-muted)" }}
           >
-            <span>Scylla Brand Palette:</span>
-            {Object.values(SCYLLA_RIBBON_TOKENS).map((hex) => (
+            <span>Scylla Aurora Palette:</span>
+            {[
+              SCYLLA_AURORA_TOKENS.deepTealShadow,
+              SCYLLA_AURORA_TOKENS.tealBackStrands,
+              SCYLLA_AURORA_TOKENS.tealBlueTransition,
+              SCYLLA_AURORA_TOKENS.indigoTransition,
+              SCYLLA_AURORA_TOKENS.violetFrontStrands,
+              SCYLLA_AURORA_TOKENS.violetHighlight,
+            ].map((hex) => (
               <span
                 key={hex}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/30 border border-white/10"

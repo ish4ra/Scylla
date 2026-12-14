@@ -118,7 +118,7 @@ export function WorkspaceView() {
               />
               <span className="font-medium max-w-44 truncate">{activeModel.name}</span>
               {activeModel.uncensored && (
-                <span className="text-[10px] font-mono text-[#9466F4]">UNC</span>
+                <span className="text-[10px] font-mono text-[#A688F3]">UNC</span>
               )}
               <ChevronDown className="w-3.5 h-3.5 opacity-60" />
             </button>
@@ -150,7 +150,7 @@ export function WorkspaceView() {
                       <div className="text-xs font-medium truncate flex items-center gap-1.5">
                         {model.name}
                         {model.uncensored && (
-                          <span className="text-[9px] font-mono px-1 rounded bg-[#7440EC]/25 text-[#9466F4]">
+                          <span className="text-[9px] font-mono px-1 rounded bg-[#8162E8]/25 text-[#A688F3]">
                             UNC
                           </span>
                         )}
@@ -227,8 +227,8 @@ export function WorkspaceView() {
                         />
                         <span className="font-medium">{msg.modelName ?? "Scylla"}</span>
                         {msg.streaming && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#9466F4]">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#9466F4] animate-pulse" />
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#A688F3]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#A688F3] animate-pulse" />
                             streaming
                           </span>
                         )}
@@ -263,7 +263,7 @@ export function WorkspaceView() {
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5" />
                             )}
-                            <Sparkles className="w-3.5 h-3.5 text-[#9466F4]" />
+                            <Sparkles className="w-3.5 h-3.5 text-[#A688F3]" />
                             <span>Reasoning & Hardware Routing</span>
                           </button>
                           {(expandedThink[msg.id] || msg.streaming) && (
@@ -284,7 +284,7 @@ export function WorkspaceView() {
                         <div className="text-sm leading-relaxed whitespace-pre-wrap">
                           {msg.content}
                           {msg.streaming && (
-                            <span className="inline-block w-2 h-4 ml-0.5 align-middle bg-[#9466F4] animate-pulse" />
+                            <span className="inline-block w-2 h-4 ml-0.5 align-middle bg-[#A688F3] animate-pulse" />
                           )}
                         </div>
                       )}
@@ -304,7 +304,7 @@ export function WorkspaceView() {
                             style={{ borderColor: "var(--scylla-border)" }}
                           >
                             <div className="flex items-center gap-2 font-mono min-w-0">
-                              <Terminal className="w-3.5 h-3.5 text-[#9466F4] shrink-0" />
+                              <Terminal className="w-3.5 h-3.5 text-[#A688F3] shrink-0" />
                               <span className="truncate">{step.title}</span>
                               <span
                                 className="truncate"
@@ -334,7 +334,7 @@ export function WorkspaceView() {
                                   step.status === "completed"
                                     ? "bg-emerald-500/15 text-emerald-400"
                                     : step.status === "running"
-                                      ? "bg-[#7440EC]/20 text-[#9466F4]"
+                                      ? "bg-[#8162E8]/20 text-[#A688F3]"
                                       : step.status === "rejected"
                                         ? "bg-amber-500/15 text-amber-300"
                                         : "bg-rose-500/15 text-rose-400"
@@ -400,8 +400,8 @@ export function WorkspaceView() {
                               </p>
                             </div>
                           ) : (
-                            <div className="aspect-video rounded-lg bg-gradient-to-br from-[#1E0B5C]/60 via-[#12121A] to-[#09090D] border border-white/10 flex flex-col items-center justify-center p-6 text-center gap-2">
-                              <span className="text-xs font-mono uppercase tracking-wider text-[#9466F4]">
+                            <div className="aspect-video rounded-lg bg-gradient-to-br from-[#0D4A4B]/65 via-[#10131C] to-[#544BC8]/30 border border-[#205E73]/50 flex flex-col items-center justify-center p-6 text-center gap-2">
+                              <span className="text-xs font-mono uppercase tracking-wider text-[#A688F3]">
                                 {msg.mediaPreview.status === "rendering"
                                   ? `Rendering ${msg.mediaPreview.kind} locally via ComfyUI...`
                                   : `Auto-Managed ${msg.mediaPreview.kind} Pipeline · Zero Node-Graphs`}
@@ -500,7 +500,7 @@ export function WorkspaceView() {
                   onClick={toggleThreadUncensored}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                     thread.uncensoredMode
-                      ? "bg-[#7440EC]/20 border-[#7440EC]/50 text-[#9466F4]"
+                      ? "bg-[#8162E8]/20 border-[#8162E8]/50 text-[#A688F3]"
                       : "border-white/10 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -537,7 +537,7 @@ export function WorkspaceView() {
                   ))}
 
                 {isAgentic && mcpTools.length > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg bg-[#7440EC]/15 text-[#9466F4] border border-[#7440EC]/30">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg bg-[#8162E8]/15 text-[#A688F3] border border-[#8162E8]/30">
                     <Plug className="w-3 h-3" />
                     {mcpTools.length} MCP tools
                   </span>

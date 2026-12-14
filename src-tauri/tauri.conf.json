@@ -31,8 +31,8 @@
     "active": true,
     "targets": "all",
     "category": "DeveloperTool",
-    "shortDescription": "All-in-one local, uncensored AI Agent Studio",
-    "longDescription": "Scylla is a zero-setup local AI studio for Chat, Coding, Autonomous Agents, MCP Tools, Image & Video with automatic hardware eligibility scanning and sidecar provisioning.",
+    "shortDescription": "Zero-setup desktop studio for uncensored local LLMs & multimodal AI",
+    "longDescription": "Scylla is a zero-setup desktop studio for uncensored local LLMs & multimodal AI — chat, coding agents, MCP tools, image & video with live hardware eligibility scoring and auto-managed sidecars.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

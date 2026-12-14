@@ -1,0 +1,30 @@
+{
+  "brand": "Scylla",
+  "ribbon_palette": {
+    "deepest_shadow": "#1E0B5C",
+    "inside_faces": "#3519A6",
+    "outer_faces": "#5328D6",
+    "front_face": "#7440EC",
+    "lightest_highlight": "#9466F4"
+  },
+  "assets": [
+    {
+      "file": "Studio_icon_OLED_1024.png",
+      "dimensions": "1024x1024",
+      "mode": "RGBA",
+      "sha256": "abd626b1d4f58c32bcea7bad777c6d10a308998bf519ccf5bdc779485223aa62"
+    },
+    {
+      "file": "Studio_icon_OLED_square_1024.png",
+      "dimensions": "1024x1024",
+      "mode": "RGBA",
+      "sha256": "cb158e52afac3b0f6173deed51788e458007cd2187cad06455c830370f08b572"
+    },
+    {
+      "file": "Studio_mark_purple_transparent_1024.png",
+      "dimensions": "1024x1024",
+      "mode": "RGBA",
+      "sha256": "50b2efeb4db94eaecff81eff5870a696ecfb685dedc97ae0d7841aa47dd92b3b"
+    }
+  ]
+}

@@ -182,8 +182,8 @@ export function Sidebar() {
             >
               <Cpu className="w-3 h-3" /> Hardware
             </span>
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#2A89A0]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2A89A0]" />
               {hardwareScanning ? "Scanning" : "Ready"}
             </span>
           </div>

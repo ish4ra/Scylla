@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 20" width="1200" height="20" role="presentation">
+  <defs>
+    <linearGradient id="auroraScan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D4A4B" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#205E73" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#2A89A0" stop-opacity="1"/>
+      <stop offset="72%" stop-color="#8162E8" stop-opacity="1"/>
+      <stop offset="88%" stop-color="#A688F3" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#A688F3" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <line x1="0" y1="10" x2="1200" y2="10" stroke="#205E73" stroke-opacity="0.28" stroke-width="1"/>
+  <rect x="-320" y="8.5" width="320" height="3" rx="1.5" fill="url(#auroraScan)">
+    <animate attributeName="x" from="-320" to="1200" dur="4.2s" repeatCount="indefinite"/>
+  </rect>
+</svg>

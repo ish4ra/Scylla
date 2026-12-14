@@ -220,7 +220,7 @@ export function ModelHubView() {
           <FilterPill
             active={uncensoredOnly}
             onClick={() => setUncensoredOnly((v) => !v)}
-            icon={<Flame className="w-3.5 h-3.5 text-[#9466F4]" />}
+            icon={<Flame className="w-3.5 h-3.5 text-[#A688F3]" />}
             label="Uncensored Only"
           />
 
@@ -311,7 +311,7 @@ export function ModelHubView() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-sm font-semibold truncate">{model.name}</h3>
                           {model.uncensored && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#7440EC]/20 text-[#9466F4] border border-[#7440EC]/40">
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#8162E8]/20 text-[#A688F3] border border-[#8162E8]/40">
                               Uncensored
                             </span>
                           )}
@@ -377,7 +377,7 @@ export function ModelHubView() {
                           <div
                             className={`h-full rounded-full ${
                               isDownloading && dlPct !== null
-                                ? "bg-[#7440EC]"
+                                ? "bg-[#8162E8]"
                                 : eligibility.tier === "smooth"
                                   ? "bg-emerald-400"
                                   : eligibility.tier === "shape"
@@ -406,7 +406,7 @@ export function ModelHubView() {
                               onClick={() => void launchLlamaWithModel(model)}
                               disabled={Boolean(sidecarBusy.llama_server)}
                               title="Start Scylla llama-server with this model and auto -ngl offload"
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer border border-[#7440EC]/40 bg-[#7440EC]/15 text-[#9466F4] hover:bg-[#7440EC]/25 transition disabled:opacity-50"
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer border border-[#8162E8]/40 bg-[#8162E8]/15 text-[#A688F3] hover:bg-[#8162E8]/25 transition disabled:opacity-50"
                             >
                               <Server className="w-3 h-3" />
                               Load

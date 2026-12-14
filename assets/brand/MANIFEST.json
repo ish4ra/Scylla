@@ -1,30 +1,43 @@
 {
-  "brand": "Scylla",
-  "ribbon_palette": {
-    "deepest_shadow": "#1E0B5C",
-    "inside_faces": "#3519A6",
-    "outer_faces": "#5328D6",
-    "front_face": "#7440EC",
-    "lightest_highlight": "#9466F4"
+  "brand": "Scylla Aurora",
+  "source_pair": {
+    "back_strands_teal": "#0F766E",
+    "front_strands_violet": "#8B5CF6"
   },
+  "aurora_palette": {
+    "background": "#000000",
+    "deep_teal_shadow": { "hex": "#0D4A4B", "share": "16%" },
+    "teal_back_strands": { "hex": "#205E73", "share": "16%" },
+    "teal_blue_transition": { "hex": "#2A89A0", "share": "9%" },
+    "indigo_transition": { "hex": "#544BC8", "share": "11%" },
+    "violet_front_strands": { "hex": "#8162E8", "share": "23%" },
+    "violet_highlight": { "hex": "#A688F3", "share": "24%" }
+  },
+  "ui_tokens": {
+    "primary": "#8162E8",
+    "hover_glow": "#A688F3",
+    "secondary_accent": "#2A89A0",
+    "borders_dark_accent": "#205E73"
+  },
+  "legacy_backup_dir": "archive-purple-v1",
   "assets": [
     {
-      "file": "Studio_icon_OLED_1024.png",
+      "file": "Scylla_Aurora_icon_1024.png",
       "dimensions": "1024x1024",
       "mode": "RGBA",
-      "sha256": "abd626b1d4f58c32bcea7bad777c6d10a308998bf519ccf5bdc779485223aa62"
+      "sha256": "10257a100ab2f676649f81494a132468d8359390b051c06854756087ad9e5914"
     },
     {
-      "file": "Studio_icon_OLED_square_1024.png",
+      "file": "Scylla_Aurora_square_1024.png",
       "dimensions": "1024x1024",
       "mode": "RGBA",
-      "sha256": "cb158e52afac3b0f6173deed51788e458007cd2187cad06455c830370f08b572"
+      "sha256": "107751a3d3b457b0474e9b8fdf5d3c9448548c77e2586541380035a84a6b8cb5"
     },
     {
-      "file": "Studio_mark_purple_transparent_1024.png",
+      "file": "Scylla_Aurora_mark_transparent_1024.png",
       "dimensions": "1024x1024",
       "mode": "RGBA",
-      "sha256": "50b2efeb4db94eaecff81eff5870a696ecfb685dedc97ae0d7841aa47dd92b3b"
+      "sha256": "362b91aa34387064d842343df2852de302a9c5a13c6cbdf9ff4131e6f17096cb"
     }
   ]
 }

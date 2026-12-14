@@ -2,7 +2,7 @@
   "name": "scylla",
   "version": "0.2.0",
   "private": false,
-  "description": "Scylla — All-in-one local, uncensored AI Agent Studio for Chat, Coding, Agents, Image & Video with automatic hardware eligibility scanning.",
+  "description": "Zero-setup desktop studio for uncensored local LLMs & multimodal AI — chat, coding agents, MCP tools, image & video with live hardware scoring.",
   "license": "MIT",
   "author": "Ishara Lakshan <ishara@tuta.io>",
   "repository": {

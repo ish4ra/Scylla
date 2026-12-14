@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 210" width="1200" height="210" role="img" aria-label="Scylla Aurora Exact Brand Palette &amp; UI Semantic Tokens">
+  <defs>
+    <linearGradient id="ribbonSpectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D4A4B"/>
+      <stop offset="22%" stop-color="#205E73"/>
+      <stop offset="40%" stop-color="#2A89A0"/>
+      <stop offset="56%" stop-color="#544BC8"/>
+      <stop offset="78%" stop-color="#8162E8"/>
+      <stop offset="100%" stop-color="#A688F3"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="barClip">
+      <rect x="28" y="54" width="1144" height="14" rx="7"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  </style>
+
+  <rect x="1" y="1" width="1198" height="208" rx="16" fill="#04060A" stroke="#205E73" stroke-opacity="0.65" stroke-width="1.2"/>
+
+  <text x="28" y="34" fill="#A688F3" font-size="11" font-weight="700" letter-spacing="1.6" class="mono">SCYLLA AURORA · DESIGN SYSTEM PALETTE</text>
+  <text x="1172" y="34" text-anchor="end" fill="#8E93A0" font-size="10.5" class="mono">SOURCE BUILD: TEAL #0F766E + VIOLET #8B5CF6</text>
+
+  <!-- Continuous Aurora Spectrum Bar with Animated Sheen -->
+  <rect x="28" y="54" width="1144" height="14" rx="7" fill="url(#ribbonSpectrum)"/>
+  <g clip-path="url(#barClip)">
+    <rect x="-260" y="54" width="260" height="14" fill="url(#sheen)">
+      <animate attributeName="x" from="-260" to="1200" dur="3.6s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+
+  <!-- 7 Swatch Tiles -->
+  <g transform="translate(28, 86)" class="mono">
+    <!-- 1 -->
+    <g transform="translate(0, 0)">
+      <rect width="152" height="96" rx="10" fill="#000000" stroke="#205E73" stroke-width="1"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#000000" stroke="#205E73" stroke-opacity="0.6"/>
+      <text x="12" y="61" fill="#E4E4E7" font-size="11" font-weight="700">#000000</text>
+      <text x="12" y="76" fill="#8E93A0" font-size="9.5">Background</text>
+      <text x="140" y="61" text-anchor="end" fill="#8E93A0" font-size="9.5">—</text>
+    </g>
+    <!-- 2 -->
+    <g transform="translate(165, 0)">
+      <rect width="152" height="96" rx="10" fill="#090D12" stroke="#205E73" stroke-opacity="0.6"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#0D4A4B"/>
+      <text x="12" y="61" fill="#E4E4E7" font-size="11" font-weight="700">#0D4A4B</text>
+      <text x="12" y="76" fill="#8E93A0" font-size="9.5">Deep Teal Shadow</text>
+      <text x="140" y="61" text-anchor="end" fill="#2A89A0" font-size="9.5">16%</text>
+    </g>
+    <!-- 3 -->
+    <g transform="translate(330, 0)">
+      <rect width="152" height="96" rx="10" fill="#090D12" stroke="#205E73" stroke-opacity="0.7"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#205E73"/>
+      <text x="12" y="61" fill="#E4E4E7" font-size="11" font-weight="700">#205E73</text>
+      <text x="12" y="76" fill="#8E93A0" font-size="9.5">Borders / Back</text>
+      <text x="140" y="61" text-anchor="end" fill="#2A89A0" font-size="9.5">16%</text>
+    </g>
+    <!-- 4 -->
+    <g transform="translate(495, 0)">
+      <rect width="152" height="96" rx="10" fill="#090D12" stroke="#2A89A0" stroke-opacity="0.7"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#2A89A0"/>
+      <text x="12" y="61" fill="#E4E4E7" font-size="11" font-weight="700">#2A89A0</text>
+      <text x="12" y="76" fill="#2A89A0" font-size="9.5">Secondary / Live</text>
+      <text x="140" y="61" text-anchor="end" fill="#2A89A0" font-size="9.5">9%</text>
+    </g>
+    <!-- 5 -->
+    <g transform="translate(660, 0)">
+      <rect width="152" height="96" rx="10" fill="#0B0C16" stroke="#544BC8" stroke-opacity="0.7"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#544BC8"/>
+      <text x="12" y="61" fill="#E4E4E7" font-size="11" font-weight="700">#544BC8</text>
+      <text x="12" y="76" fill="#8E93A0" font-size="9.5">Indigo Bridge</text>
+      <text x="140" y="61" text-anchor="end" fill="#A688F3" font-size="9.5">11%</text>
+    </g>
+    <!-- 6 -->
+    <g transform="translate(825, 0)">
+      <rect width="152" height="96" rx="10" fill="#0D0B1A" stroke="#8162E8" stroke-opacity="0.85"/>
+      <rect x="10" y="10" width="132" height="32" rx="6" fill="#8162E8"/>
+      <text x="12" y="61" fill="#FFFFFF" font-size="11" font-weight="700">#8162E8</text>
+      <text x="12" y="76" fill="#A688F3" font-size="9.5">Primary Action</text>
+      <text x="140" y="61" text-anchor="end" fill="#A688F3" font-size="9.5">23%</text>
+    </g>
+    <!-- 7 -->
+    <g transform="translate(990, 0)">
+      <rect width="154" height="96" rx="10" fill="#0D0B1A" stroke="#A688F3" stroke-opacity="0.85"/>
+      <rect x="10" y="10" width="134" height="32" rx="6" fill="#A688F3"/>
+      <text x="12" y="61" fill="#FFFFFF" font-size="11" font-weight="700">#A688F3</text>
+      <text x="12" y="76" fill="#A688F3" font-size="9.5">Hover &amp; Glow</text>
+      <text x="142" y="61" text-anchor="end" fill="#A688F3" font-size="9.5">24%</text>
+    </g>
+  </g>
+</svg>
