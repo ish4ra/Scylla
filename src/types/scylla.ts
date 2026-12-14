@@ -82,12 +82,12 @@ export interface DetectedRuntime {
   id: string;
   name: string;
   endpoint: string;
-  kind: "llm" | "media";
+  kind: "llm" | "media" | "audio";
   online: boolean;
   loaded_models: string[];
 }
 
-export type SidecarKind = "llama_server" | "mlx_server" | "comfy_ui";
+export type SidecarKind = "llama_server" | "mlx_server" | "comfy_ui" | "whisper_server";
 
 export interface SidecarStatus {
   kind: SidecarKind;
@@ -135,9 +135,23 @@ export interface OpenAiToolCall {
   function: OpenAiToolFunction;
 }
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
+
+export type ChatMessageContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } };
+
+export type ChatMessageContent = string | ChatMessageContentPart[];
+
 export interface ChatMessagePayload {
   role: "system" | "user" | "assistant" | "tool";
-  content: string;
+  content: ChatMessageContent;
   tool_call_id?: string;
   name?: string;
   tool_calls?: OpenAiToolCall[];
@@ -241,6 +255,12 @@ export interface StudioMessage {
   streaming?: boolean;
   requestId?: string;
   agentSteps?: AgentActionStep[];
+  attachments?: ImageAttachment[];
+  audioMeta?: {
+    engine?: string;
+    language?: string | null;
+    elapsedMs?: number;
+  };
   mediaPreview?: {
     kind: "image" | "video";
     prompt: string;
@@ -262,6 +282,83 @@ export interface StudioThread {
   workspacePath: string;
   messages: StudioMessage[];
   updatedAt: number;
+  createdAt?: number;
+}
+
+export interface ConversationSearchHit {
+  threadId: string;
+  threadTitle: string;
+  mode: string;
+  messageId: string;
+  role: string;
+  snippet: string;
+  updatedAt: number;
+}
+
+export interface SessionSnapshot {
+  threads: StudioThread[];
+  activeThreadId: string | null;
+  updateChannel: UpdateChannel;
+  dbPath: string;
+}
+
+export type ExportFormat = "markdown" | "json";
+
+export interface ExportedThread {
+  threadId: string;
+  filename: string;
+  mimeType: string;
+  content: string;
+}
+
+export interface AudioTranscriptionResult {
+  text: string;
+  language: string | null;
+  elapsedMs: number;
+  engine: string;
+}
+
+export interface LocalTtsResult {
+  audioDataUrl: string | null;
+  mimeType: string;
+  engine: string;
+  elapsedMs: number;
+}
+
+export interface TranscriptHistoryItem {
+  id: string;
+  sourceName: string;
+  text: string;
+  language: string | null;
+  engine: string;
+  elapsedMs: number;
+  createdAt: number;
+}
+
+export type UpdateChannel = "stable" | "beta";
+
+export interface UpdaterConfigInfo {
+  currentVersion: string;
+  channel: UpdateChannel;
+  stableEndpoint: string;
+  betaEndpoint: string;
+  platformTarget: string;
+  signingConfigured: boolean;
+  detail: string;
+}
+
+export interface UpdateCheckResult {
+  channel: UpdateChannel;
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  prerelease: boolean;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+  downloadUrl: string | null;
+  signaturePresent: boolean;
+  source: string;
+  publishedAt: string | null;
 }
 
 export type ThemePresetId = "stealth" | "scylla-violet" | "obsidian-cyan";

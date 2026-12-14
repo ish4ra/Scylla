@@ -1,20 +1,30 @@
 import type {
+  AudioTranscriptionResult,
   ChatMessagePayload,
+  ConversationSearchHit,
   DetectedRuntime,
   DownloadProgressEvent,
+  ExportedThread,
+  ExportFormat,
   FileDiffPreview,
   HardwareProfile,
   LocalModelFile,
+  LocalTtsResult,
   McpServerConfig,
   McpToolCallResult,
   McpToolInfo,
   OpenAiToolCall,
   SearchMatch,
+  SessionSnapshot,
   ShellRunResult,
   SidecarKind,
   SidecarProgressEvent,
   SidecarStatus,
   StreamChunkEvent,
+  StudioThread,
+  UpdateChannel,
+  UpdateCheckResult,
+  UpdaterConfigInfo,
   WorkspaceEntry,
 } from "../types/scylla";
 
@@ -23,6 +33,10 @@ declare global {
     __TAURI_INTERNALS__?: unknown;
   }
 }
+
+export const APP_VERSION_FALLBACK = "0.3.0-beta.1";
+const PREVIEW_THREADS_KEY = "scylla.threads.preview.v3";
+const PREVIEW_SETTINGS_KEY = "scylla.settings.preview.v3";
 
 export function isTauriDesktop(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
@@ -155,6 +169,22 @@ export async function detectLocalRuntimes(): Promise<DetectedRuntime[]> {
       online: false,
       loaded_models: [],
     },
+    {
+      id: "scylla-whisper",
+      name: "Scylla Whisper STT Sidecar",
+      endpoint: "http://127.0.0.1:11441",
+      kind: "audio",
+      online: false,
+      loaded_models: [],
+    },
+    {
+      id: "local-tts",
+      name: "Local TTS Server (Kokoro / Piper)",
+      endpoint: "http://127.0.0.1:8880",
+      kind: "audio",
+      online: false,
+      loaded_models: [],
+    },
   ];
 }
 
@@ -210,6 +240,20 @@ export async function inspectManagedSidecars(hw: HardwareProfile): Promise<Sidec
           : hw.recommended_backend.toUpperCase(),
       detail: "Auto-provisions isolated ComfyUI + PyTorch for zero-node-graph Image & Video.",
     },
+    {
+      kind: "whisper_server",
+      name: "Local Whisper Voice Engine (STT)",
+      supported: true,
+      installed: false,
+      running: false,
+      version: null,
+      binary_path: null,
+      endpoint: "http://127.0.0.1:11441",
+      pid: null,
+      active_model: null,
+      recommended_backend: `${hw.recommended_backend.toUpperCase()} / CPU`,
+      detail: "Auto-provisions local Whisper STT server (whisper.cpp / faster-whisper).",
+    },
   ];
 }
 
@@ -221,25 +265,33 @@ export async function provisionManagedSidecar(
     return tauriInvoke<SidecarStatus>("provision_sidecar", { kind, hw });
   }
   await new Promise((r) => setTimeout(r, 700));
+  const labelMap: Record<SidecarKind, { name: string; endpoint: string }> = {
+    llama_server: {
+      name: "Scylla Built-in LLM Engine (llama-server)",
+      endpoint: "http://127.0.0.1:11439",
+    },
+    mlx_server: {
+      name: "Apple Silicon MLX Runtime (mlx-lm)",
+      endpoint: "http://127.0.0.1:11440",
+    },
+    comfy_ui: {
+      name: "ComfyUI Headless Media Sidecar",
+      endpoint: "http://127.0.0.1:8188",
+    },
+    whisper_server: {
+      name: "Local Whisper Voice Engine (STT)",
+      endpoint: "http://127.0.0.1:11441",
+    },
+  };
   return {
     kind,
-    name:
-      kind === "llama_server"
-        ? "Scylla Built-in LLM Engine (llama-server)"
-        : kind === "mlx_server"
-          ? "Apple Silicon MLX Runtime (mlx-lm)"
-          : "ComfyUI Headless Media Sidecar",
+    name: labelMap[kind].name,
     supported: true,
     installed: true,
     running: false,
     version: "preview-build",
     binary_path: `~/.scylla/runtimes/${kind}`,
-    endpoint:
-      kind === "llama_server"
-        ? "http://127.0.0.1:11439"
-        : kind === "mlx_server"
-          ? "http://127.0.0.1:11440"
-          : "http://127.0.0.1:8188",
+    endpoint: labelMap[kind].endpoint,
     pid: null,
     active_model: null,
     recommended_backend: hw.recommended_backend.toUpperCase(),
@@ -309,6 +361,30 @@ export async function startManagedComfyUi(hw?: HardwareProfile): Promise<Sidecar
   };
 }
 
+export async function startManagedWhisperServer(
+  modelRef?: string,
+  hw?: HardwareProfile
+): Promise<SidecarStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<SidecarStatus>("start_whisper_server", { modelRef, hw });
+  }
+  await new Promise((r) => setTimeout(r, 450));
+  return {
+    kind: "whisper_server",
+    name: "Local Whisper Voice Engine (STT)",
+    supported: true,
+    installed: true,
+    running: true,
+    version: "preview-build",
+    binary_path: "~/.scylla/runtimes/whisper-server/whisper-server",
+    endpoint: "http://127.0.0.1:11441",
+    pid: 11441,
+    active_model: modelRef || "ggml-base.en.bin",
+    recommended_backend: "whisper.cpp (preview)",
+    detail: "Local Whisper STT running (preview mode).",
+  };
+}
+
 export async function stopManagedSidecar(kind: SidecarKind): Promise<void> {
   if (isTauriDesktop()) {
     return tauriInvoke<void>("stop_sidecar", { kind });
@@ -349,6 +425,254 @@ export async function runComfyUiMedia(params: {
   }
   throw new Error("COMFYUI_PREVIEW_MODE");
 }
+
+// ── Local Whisper STT & Local TTS ───────────────────────────────────────────
+
+export async function transcribeLocalAudio(params: {
+  audioBase64: string;
+  mimeType: string;
+  filename: string;
+  whisperEndpoint?: string;
+  language?: string;
+}): Promise<AudioTranscriptionResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<AudioTranscriptionResult>("transcribe_local_audio", {
+      request: {
+        audioBase64: params.audioBase64,
+        mimeType: params.mimeType,
+        filename: params.filename,
+        whisperEndpoint: params.whisperEndpoint,
+        language: params.language,
+      },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  return {
+    text: `[Preview Whisper transcript for ${params.filename}] Start the desktop build's local Whisper sidecar to transcribe live microphone or audio files 100% offline.`,
+    language: params.language && params.language !== "auto" ? params.language : "en",
+    elapsedMs: 420,
+    engine: "whisper-preview",
+  };
+}
+
+export async function synthesizeLocalTts(params: {
+  text: string;
+  voice?: string;
+  rate?: number;
+  ttsEndpoint?: string;
+}): Promise<LocalTtsResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<LocalTtsResult>("synthesize_local_tts", {
+      request: {
+        text: params.text,
+        voice: params.voice,
+        rate: params.rate,
+        ttsEndpoint: params.ttsEndpoint,
+      },
+    });
+  }
+  return {
+    audioDataUrl: null,
+    mimeType: "audio/wav",
+    engine: "browser-speech",
+    elapsedMs: 12,
+  };
+}
+
+// ── Persistent SQLite Storage (~/.scylla/scylla.db) + Preview Fallback ──────
+
+function loadPreviewThreads(): StudioThread[] {
+  try {
+    const raw = localStorage.getItem(PREVIEW_THREADS_KEY);
+    return raw ? (JSON.parse(raw) as StudioThread[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePreviewThreads(threads: StudioThread[]): void {
+  try {
+    localStorage.setItem(PREVIEW_THREADS_KEY, JSON.stringify(threads));
+  } catch {
+    // ignore quota errors in preview
+  }
+}
+
+function loadPreviewSettings(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PREVIEW_SETTINGS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function loadSessionState(): Promise<SessionSnapshot> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<SessionSnapshot>("load_session_state");
+  }
+  const settings = loadPreviewSettings();
+  return {
+    threads: loadPreviewThreads(),
+    activeThreadId: settings.active_thread_id ?? null,
+    updateChannel: settings.update_channel === "stable" ? "stable" : "beta",
+    dbPath: "~/.scylla/scylla.db (browser preview)",
+  };
+}
+
+export async function saveThreadToDb(thread: StudioThread): Promise<void> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<void>("save_thread", { thread });
+  }
+  const existing = loadPreviewThreads();
+  const next = existing.some((t) => t.id === thread.id)
+    ? existing.map((t) => (t.id === thread.id ? thread : t))
+    : [thread, ...existing];
+  savePreviewThreads(next.sort((a, b) => b.updatedAt - a.updatedAt));
+}
+
+export async function deleteThreadFromDb(threadId: string): Promise<boolean> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<boolean>("delete_thread", { threadId });
+  }
+  const existing = loadPreviewThreads();
+  const next = existing.filter((t) => t.id !== threadId);
+  savePreviewThreads(next);
+  return next.length < existing.length;
+}
+
+export async function searchConversations(
+  query: string,
+  limit = 25
+): Promise<ConversationSearchHit[]> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<ConversationSearchHit[]>("search_conversations", { query, limit });
+  }
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hits: ConversationSearchHit[] = [];
+  for (const t of loadPreviewThreads()) {
+    for (const m of t.messages) {
+      const hay = `${t.title}\n${m.content}\n${m.reasoning ?? ""}`.toLowerCase();
+      if (hay.includes(q)) {
+        hits.push({
+          threadId: t.id,
+          threadTitle: t.title,
+          mode: t.mode,
+          messageId: m.id,
+          role: m.role,
+          snippet: m.content.slice(0, 140),
+          updatedAt: t.updatedAt,
+        });
+      }
+    }
+  }
+  return hits.slice(0, limit);
+}
+
+export async function exportThreadFromDb(
+  threadId: string,
+  format: ExportFormat
+): Promise<ExportedThread> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<ExportedThread>("export_thread", { threadId, format });
+  }
+  const thread = loadPreviewThreads().find((t) => t.id === threadId);
+  if (!thread) {
+    throw new Error(`Thread '${threadId}' not found.`);
+  }
+  const slug = thread.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "session";
+  if (format === "json") {
+    return {
+      threadId,
+      filename: `scylla-${slug}.json`,
+      mimeType: "application/json",
+      content: JSON.stringify(thread, null, 2),
+    };
+  }
+  const md = [
+    `# ${thread.title}`,
+    "",
+    `- **Mode:** \`${thread.mode}\``,
+    `- **Model:** \`${thread.modelId}\``,
+    `- **Workspace:** \`${thread.workspacePath}\``,
+    "",
+    "---",
+    "",
+    ...thread.messages.flatMap((m) => [
+      `## ${m.role === "user" ? "User" : `Assistant (${m.modelName ?? "Scylla"})`}`,
+      "",
+      m.content,
+      "",
+    ]),
+  ].join("\n");
+  return {
+    threadId,
+    filename: `scylla-${slug}.md`,
+    mimeType: "text/markdown;charset=utf-8",
+    content: md,
+  };
+}
+
+export async function setAppSetting(key: string, value: string): Promise<void> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<void>("set_app_setting", { key, value });
+  }
+  const next = { ...loadPreviewSettings(), [key]: value };
+  try {
+    localStorage.setItem(PREVIEW_SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+// ── Safe Tauri v2 Channel-Aware Updater ─────────────────────────────────────
+
+export async function getUpdaterConfig(): Promise<UpdaterConfigInfo> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<UpdaterConfigInfo>("get_updater_config");
+  }
+  const settings = loadPreviewSettings();
+  const channel: UpdateChannel = settings.update_channel === "stable" ? "stable" : "beta";
+  return {
+    currentVersion: APP_VERSION_FALLBACK,
+    channel,
+    stableEndpoint: "https://github.com/ish4ra/Scylla/releases/latest/download/latest-stable.json",
+    betaEndpoint: "https://github.com/ish4ra/Scylla/releases/download/beta/latest-beta.json",
+    platformTarget: "windows-x86_64",
+    signingConfigured: false,
+    detail: "Channel-aware GitHub Releases checker active (preview simulation).",
+  };
+}
+
+export async function setUpdateChannel(channel: UpdateChannel): Promise<UpdaterConfigInfo> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<UpdaterConfigInfo>("set_update_channel", { channel });
+  }
+  await setAppSetting("update_channel", channel);
+  return getUpdaterConfig();
+}
+
+export async function checkAppUpdates(channel: UpdateChannel): Promise<UpdateCheckResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<UpdateCheckResult>("check_app_updates", { channel });
+  }
+  return {
+    channel,
+    currentVersion: APP_VERSION_FALLBACK,
+    latestVersion: APP_VERSION_FALLBACK,
+    updateAvailable: false,
+    prerelease: channel === "beta",
+    releaseNotes: `You are running Scylla v${APP_VERSION_FALLBACK} on the ${channel} channel.`,
+    releaseUrl: "https://github.com/ish4ra/Scylla/releases",
+    downloadUrl: null,
+    signaturePresent: false,
+    source: "preview-mode",
+    publishedAt: null,
+  };
+}
+
+// ── Models & Streaming Inference ────────────────────────────────────────────
 
 export async function listInstalledModels(): Promise<LocalModelFile[]> {
   if (isTauriDesktop()) {

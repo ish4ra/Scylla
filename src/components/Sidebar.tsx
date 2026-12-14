@@ -3,11 +3,16 @@ import {
   Box,
   Code2,
   Cpu,
+  Database,
   Film,
   Image as ImageIcon,
   MessageSquare,
+  Mic,
   Plus,
+  Search,
   SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 import { useStudioStore, type NavSection } from "../stores/useStudioStore";
 
@@ -17,6 +22,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof MessageSqua
   { id: "agentic", label: "Agent", icon: Bot },
   { id: "image", label: "Image", icon: ImageIcon },
   { id: "video", label: "Video", icon: Film },
+  { id: "audio", label: "Audio", icon: Mic },
   { id: "hub", label: "Model Hub", icon: Box },
   { id: "settings", label: "Customize", icon: SlidersHorizontal },
 ];
@@ -29,6 +35,11 @@ export function Sidebar() {
     activeThreadId,
     setActiveThread,
     createThread,
+    deleteThread,
+    searchQuery,
+    searchHits,
+    searchingThreads,
+    searchThreads,
     hardware,
     hardwareScanning,
     runtimes,
@@ -51,7 +62,7 @@ export function Sidebar() {
       }}
     >
       <div className="p-3.5 space-y-4 overflow-y-auto">
-        {/* Scylla Brand Lockup (Exact Approved Transparent Purple Mark) */}
+        {/* Scylla Brand Lockup (Exact Approved Scylla Aurora Transparent Mark) */}
         <div className="flex items-center justify-between px-1.5 pt-0.5">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-black border border-white/10 flex items-center justify-center p-1 shadow-sm">
@@ -69,7 +80,7 @@ export function Sidebar() {
                 className="text-[11px] font-mono mt-1 leading-none"
                 style={{ color: "var(--scylla-muted)" }}
               >
-                v0.2 · 100% local
+                v0.3-beta · 100% local
               </div>
             </div>
           </div>
@@ -133,35 +144,110 @@ export function Sidebar() {
           })}
         </nav>
 
-        {/* Recent Workspace Threads */}
-        <div className="pt-3 border-t" style={{ borderColor: "var(--scylla-border)" }}>
+        {/* Persistent SQLite Workspace Threads + FTS5 Search */}
+        <div className="pt-3 border-t space-y-2" style={{ borderColor: "var(--scylla-border)" }}>
+          <div className="px-2 flex items-center justify-between">
+            <span
+              className="text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: "var(--scylla-muted)" }}
+            >
+              <Database className="w-3 h-3 text-[#2A89A0]" />
+              Threads ({threads.length})
+            </span>
+          </div>
+
+          {/* Instant FTS5 Full-Text Search Bar */}
           <div
-            className="px-2.5 mb-2 text-[11px] font-medium uppercase tracking-wider"
-            style={{ color: "var(--scylla-muted)" }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
           >
-            Workspace Threads
+            <Search className="w-3 h-3 shrink-0" style={{ color: "var(--scylla-muted)" }} />
+            <input
+              value={searchQuery}
+              onChange={(e) => void searchThreads(e.target.value)}
+              placeholder="Search SQLite FTS5..."
+              className="w-full bg-transparent text-[11px] outline-none placeholder:text-zinc-500"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => void searchThreads("")}
+                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                title="Clear search"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
-          <div className="space-y-0.5">
-            {threads.slice(0, 8).map((t) => {
-              const isCurrent = t.id === activeThreadId && activeNav !== "hub" && activeNav !== "settings";
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveThread(t.id)}
-                  className="w-full text-left px-2.5 py-1.5 rounded-md text-xs truncate transition cursor-pointer flex items-center justify-between gap-2"
-                  style={{
-                    backgroundColor: isCurrent ? "var(--scylla-surface)" : "transparent",
-                    color: isCurrent ? "var(--scylla-text)" : "var(--scylla-muted)",
-                  }}
-                >
-                  <span className="truncate">{t.title}</span>
-                  <span className="text-[10px] font-mono opacity-60 uppercase shrink-0">
-                    {t.mode.slice(0, 3)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+
+          {searchQuery.trim() ? (
+            <div className="space-y-1 max-h-56 overflow-y-auto">
+              {searchingThreads ? (
+                <div className="px-2 py-2 text-[11px] font-mono text-zinc-500">Searching...</div>
+              ) : searchHits.length === 0 ? (
+                <div className="px-2 py-2 text-[11px] text-zinc-500">No matches in SQLite.</div>
+              ) : (
+                searchHits.map((hit) => (
+                  <button
+                    key={`${hit.threadId}-${hit.messageId}`}
+                    onClick={() => setActiveThread(hit.threadId)}
+                    className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-white/5 transition cursor-pointer space-y-0.5"
+                  >
+                    <div className="text-[11px] font-medium truncate">{hit.threadTitle}</div>
+                    <div
+                      className="text-[10px] font-mono line-clamp-2"
+                      style={{ color: "var(--scylla-muted)" }}
+                    >
+                      {hit.snippet}
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="space-y-0.5 max-h-56 overflow-y-auto">
+              {threads.slice(0, 20).map((t) => {
+                const isCurrent =
+                  t.id === activeThreadId &&
+                  activeNav !== "hub" &&
+                  activeNav !== "settings" &&
+                  activeNav !== "audio";
+                return (
+                  <div
+                    key={t.id}
+                    className="group flex items-center gap-1 rounded-md transition"
+                    style={{
+                      backgroundColor: isCurrent ? "var(--scylla-surface)" : "transparent",
+                    }}
+                  >
+                    <button
+                      onClick={() => setActiveThread(t.id)}
+                      className="flex-1 min-w-0 text-left px-2.5 py-1.5 text-xs truncate cursor-pointer flex items-center justify-between gap-2"
+                      style={{
+                        color: isCurrent ? "var(--scylla-text)" : "var(--scylla-muted)",
+                      }}
+                    >
+                      <span className="truncate">{t.title}</span>
+                      <span className="text-[10px] font-mono opacity-60 uppercase shrink-0">
+                        {t.mode.slice(0, 3)}
+                      </span>
+                    </button>
+                    {threads.length > 1 && (
+                      <button
+                        onClick={() => void deleteThread(t.id)}
+                        title="Delete thread from SQLite"
+                        className="opacity-0 group-hover:opacity-100 p-1 mr-1 rounded text-zinc-500 hover:text-rose-400 cursor-pointer transition"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -193,7 +279,11 @@ export function Sidebar() {
             style={{ color: "var(--scylla-muted)" }}
           >
             <span>{hardware.total_ram_gb}GB RAM</span>
-            <span>{onlineEngines > 0 ? `${onlineEngines} engine live` : hardware.recommended_backend.toUpperCase()}</span>
+            <span>
+              {onlineEngines > 0
+                ? `${onlineEngines} engine live`
+                : hardware.recommended_backend.toUpperCase()}
+            </span>
           </div>
         </button>
       </div>
