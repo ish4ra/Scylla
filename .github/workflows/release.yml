@@ -71,7 +71,7 @@ jobs:
           mkdir -p release-assets
           cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg release-assets/
           tar -czf release-assets/Scylla-macOS-arm64.app.tar.gz -C src-tauri/target/${{ matrix.target }}/release/bundle/macos Scylla.app
-          (cd release-assets && shasum -a 256 * > SHA256SUMS-macos-arm64.txt)
+          (cd release-assets && shasum -a 256 *.dmg *.tar.gz > SHA256SUMS-macos-arm64.txt)
           ls -lh release-assets
 
       - name: Stage Windows artifacts & SHA-256 checksums
@@ -81,10 +81,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" release-assets/
           Copy-Item "src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi" release-assets/
-          Get-ChildItem release-assets | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)"
-          } | Out-File -Encoding utf8 release-assets/SHA256SUMS-windows-x64.txt
+          $files = Get-ChildItem -File release-assets
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($f.Name)"
+          }
+          $lines | Out-File -Encoding utf8 release-assets/SHA256SUMS-windows-x64.txt
           Get-ChildItem release-assets
 
       - name: Upload build artifacts
