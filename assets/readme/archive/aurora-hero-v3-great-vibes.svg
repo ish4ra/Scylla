@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Scylla — Zero-Setup Studio for Uncensored Local LLMs &amp; Multimodal AI">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#000000"/>
+      <stop offset="55%" stop-color="#05080D"/>
+      <stop offset="100%" stop-color="#080713"/>
+    </linearGradient>
+
+    <radialGradient id="tealBloom" cx="24%" cy="80%" r="46%">
+      <stop offset="0%" stop-color="#0D4A4B" stop-opacity="0.52"/>
+      <stop offset="52%" stop-color="#205E73" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="violetBloom" cx="80%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#544BC8" stop-opacity="0.44"/>
+      <stop offset="50%" stop-color="#8162E8" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Mathematically seamless infinite Aurora ribbon gradient:
+         spreadMethod="repeat" with periodic stops (0% == 100%) and translate by exact period (420px)
+         guarantees zero pause, zero jump, and continuous liquid flow across all 6 letters forever. -->
+    <linearGradient id="wordmarkFlow" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="0" x2="280" y2="0">
+      <stop offset="0%" stop-color="#F5F3FF"/>
+      <stop offset="16%" stop-color="#A688F3"/>
+      <stop offset="34%" stop-color="#8162E8"/>
+      <stop offset="52%" stop-color="#2A89A0"/>
+      <stop offset="70%" stop-color="#544BC8"/>
+      <stop offset="86%" stop-color="#A688F3"/>
+      <stop offset="100%" stop-color="#F5F3FF"/>
+      <animateTransform
+        attributeName="gradientTransform"
+        type="translate"
+        from="0 0"
+        to="280 0"
+        dur="7s"
+        repeatCount="indefinite"/>
+    </linearGradient>
+
+    <filter id="wordmarkGlow" x="-8%" y="-20%" width="116%" height="140%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.28 0" result="softBlur"/>
+      <feMerge>
+        <feMergeNode in="softBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <linearGradient id="backStrandGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D4A4B"/>
+      <stop offset="35%" stop-color="#0F766E"/>
+      <stop offset="70%" stop-color="#205E73"/>
+      <stop offset="100%" stop-color="#2A89A0"/>
+    </linearGradient>
+
+    <linearGradient id="frontStrandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#544BC8"/>
+      <stop offset="45%" stop-color="#8162E8"/>
+      <stop offset="75%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#A688F3"/>
+    </linearGradient>
+
+    <linearGradient id="staticHairline" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#205E73" stop-opacity="0.15"/>
+      <stop offset="35%" stop-color="#2A89A0" stop-opacity="0.55"/>
+      <stop offset="70%" stop-color="#8162E8" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#A688F3" stop-opacity="0.15"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <pattern id="microGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#205E73" stroke-opacity="0.12" stroke-width="0.75"/>
+    </pattern>
+
+    <clipPath id="frameClip">
+      <rect x="2" y="2" width="1196" height="336" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  </style>
+
+  <!-- Outer OLED Frame -->
+  <g clip-path="url(#frameClip)">
+    <rect x="0" y="0" width="1200" height="340" fill="url(#bgGrad)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#microGrid)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#tealBloom)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#violetBloom)"/>
+
+    <!-- Flowing Dual-Strand Aurora Ribbons (Right Visual Space) -->
+    <g opacity="0.92" filter="url(#softGlow)">
+      <!-- Back Teal Strand -->
+      <path fill="none" stroke="url(#backStrandGrad)" stroke-width="6" stroke-linecap="round"
+        d="M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72">
+        <animate attributeName="d" dur="9s" repeatCount="indefinite"
+          values="M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72;
+                  M 600 310 C 740 238, 795 122, 938 108 C 1065 94, 1112 78, 1225 56;
+                  M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72"/>
+      </path>
+      <path fill="none" stroke="#2A89A0" stroke-width="1.6" stroke-opacity="0.55"
+        d="M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84">
+        <animate attributeName="d" dur="9s" repeatCount="indefinite"
+          values="M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84;
+                  M 622 322 C 758 252, 810 138, 954 122 C 1078 108, 1126 92, 1235 70;
+                  M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84"/>
+      </path>
+
+      <!-- Front Violet Strand -->
+      <path fill="none" stroke="url(#frontStrandGrad)" stroke-width="7" stroke-linecap="round"
+        d="M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228">
+        <animate attributeName="d" dur="8s" repeatCount="indefinite"
+          values="M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228;
+                  M 565 46 C 712 96, 774 202, 922 214 C 1054 226, 1098 228, 1225 246;
+                  M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228"/>
+      </path>
+      <path fill="none" stroke="#A688F3" stroke-width="1.8" stroke-opacity="0.65"
+        d="M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214">
+        <animate attributeName="d" dur="8s" repeatCount="indefinite"
+          values="M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214;
+                  M 582 32 C 728 82, 788 188, 936 200 C 1066 212, 1110 214, 1235 232;
+                  M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214"/>
+      </path>
+    </g>
+
+    <!-- Subtle Corner Reticles -->
+    <g stroke="#205E73" stroke-width="1.4" fill="none" opacity="0.75">
+      <path d="M 22 40 L 22 22 L 40 22"/>
+      <path d="M 1160 22 L 1178 22 L 1178 40"/>
+      <path d="M 22 300 L 22 318 L 40 318"/>
+      <path d="M 1160 318 L 1178 318 L 1178 300"/>
+    </g>
+
+    <!-- Left Clean Editorial Identity Block -->
+    <g transform="translate(56, 30)">
+      <!-- Live Local Status Pill -->
+      <rect x="0" y="0" width="356" height="28" rx="14" fill="#081216" stroke="#205E73" stroke-width="1"/>
+      <circle cx="16" cy="14" r="4" fill="#2A89A0">
+        <animate attributeName="opacity" values="1;0.35;1" dur="2.6s" repeatCount="indefinite"/>
+      </circle>
+      <text x="30" y="18" fill="#A688F3" font-size="10.5" font-weight="600" letter-spacing="1.4" class="mono">RUNNING LOCALLY · 100% OFFLINE STUDIO</text>
+
+      <!-- Custom Sculpted Neo-Geometric Vector Wordmark ("SCYLLA")
+           Single compound path in shared 0..414 space so the repeating Aurora gradient
+           flows seamlessly letter-to-letter with zero external font dependency -->
+      <path fill="url(#wordmarkFlow)" filter="url(#wordmarkGlow)" d="M30.35 108.43Q22.76 108.43 16.46 106.19Q10.15 103.94 6.28 99.57Q2.41 95.20 2.02 88.77Q1.87 86.14 2.87 82.97Q3.88 79.79 5.70 76.66Q7.52 73.53 10.03 71.01Q12.55 68.49 15.41 67.18Q15.64 67.02 16.15 66.95Q16.65 66.87 16.88 66.87Q17.35 66.87 17.35 67.10Q17.35 67.49 16.18 68.34Q12.93 70.89 10.84 74.22Q8.68 77.55 7.59 81.34Q6.51 85.13 6.51 89Q6.51 93.57 8.48 96.86Q10.46 100.15 13.78 102.28Q17.11 104.41 21.37 105.41Q25.63 106.42 30.27 106.42Q35.46 106.42 40.53 105.26Q45.59 104.10 49.77 101.93Q56.20 98.52 59.95 93.49Q63.71 88.46 63.71 83.51Q63.71 80.88 62.58 78.48Q61.46 76.08 58.98 74.14Q57.13 72.67 54.46 71.36Q51.79 70.04 48.81 68.80Q45.83 67.57 42.96 66.29Q40.10 65.01 37.93 63.54Q34.84 61.45 33.40 59.05Q31.97 56.65 31.97 54.25Q31.97 51.39 33.64 48.68Q35.30 45.97 38.20 43.77Q41.11 41.56 44.74 40.32Q47.92 39.24 51.67 38.62Q55.42 38 59.06 38Q62.08 38 64.83 38.43Q67.58 38.85 69.67 39.93Q72.30 41.17 73.69 43.22Q75.08 45.28 75.08 47.52Q75.08 50.62 72.30 52.94Q71.29 53.71 70.05 54.37Q68.81 55.03 67.11 55.49Q66.80 55.57 66.41 55.57Q65.49 55.57 65.49 55.03Q65.49 54.72 65.99 54.37Q66.49 54.02 67.50 53.94Q69.82 53.63 71.02 52.16Q72.22 50.69 72.22 48.76Q72.22 46.75 70.86 44.77Q69.51 42.80 66.72 41.44Q63.94 40.09 59.60 40.09Q57.13 40.09 54.15 40.63Q51.17 41.17 47.68 42.41Q43.43 43.88 40.60 46.75Q37.78 49.61 37.78 52.86Q37.78 54.87 39.13 56.92Q40.49 58.97 43.51 60.83Q46.06 62.38 49.31 63.89Q52.56 65.40 55.89 66.91Q59.22 68.42 61.93 70.12Q66.18 72.75 68.04 75.77Q69.90 78.79 69.90 81.96Q69.90 85.68 67.69 89.43Q65.49 93.18 61.93 96.47Q58.37 99.76 54.11 102.32Q49.16 105.26 42.92 106.84Q36.69 108.43 30.35 108.43M81.27 101.62Q77.02 101.62 74.97 99.38Q72.92 97.13 72.92 93.34Q72.92 91.56 73.61 89.24Q74.31 86.91 75.47 84.52Q76.63 82.12 78.02 80.26Q80.27 77.24 82.98 75.58Q85.69 73.91 88.47 73.91Q91.41 73.91 92.69 75.19Q93.97 76.47 93.97 78.17Q93.97 79.79 93.19 81.07Q92.42 82.35 91.45 83.12Q90.48 83.90 89.79 83.90Q89.17 83.90 88.70 83.43Q89.32 82.66 90.02 81.57Q90.72 80.49 91.03 79.48Q91.34 78.56 91.34 77.63Q91.34 75.61 89.48 75.61Q87.23 75.61 85.11 77.47Q82.98 79.33 81.24 82.23Q79.49 85.13 78.45 88.35Q77.40 91.56 77.40 94.27Q77.40 96.74 78.45 98.37Q79.49 99.99 81.89 99.99Q85.07 99.99 87.47 97.94Q89.87 95.89 91.72 92.76Q93.58 89.62 94.97 86.37Q95.28 86.37 95.59 86.49Q95.90 86.61 95.90 87.07Q94.35 90.94 92.27 94.27Q90.18 97.60 87.51 99.61Q84.83 101.62 81.27 101.62M84.29 126Q80.27 126 78.57 124.41Q76.86 122.83 76.86 120.66Q76.86 117.33 79.30 114.51Q81.74 111.68 85.30 109.98Q89.32 108.12 94.47 106.96Q99.62 105.80 104.34 104.41Q105.81 101.85 107.05 98.56Q108.29 95.27 109.29 92.14Q110.30 89 110.92 86.99Q109.99 88.69 108.56 91.13Q107.13 93.57 105.35 95.89Q103.56 98.21 101.51 99.76Q99.46 101.31 97.22 101.31Q96.37 101.31 95.17 100.92Q93.97 100.54 93.08 99.49Q92.19 98.45 92.19 96.36Q92.19 94.34 93.43 91.91Q94.66 89.47 95.90 87.07Q95.52 87.07 95.24 86.99Q94.97 86.91 94.97 86.37Q95.21 85.91 95.90 84.36Q96.60 82.81 97.49 80.96Q98.38 79.10 99.08 77.70Q99.93 75.92 100.97 75.23Q102.02 74.53 103.02 74.53L107.82 74.53Q107.28 75 106.47 75.58Q105.65 76.16 104.96 77.32Q102.87 80.88 101.32 84.17Q99.77 87.46 97.99 91.17Q97.14 92.95 96.75 94.42Q96.37 95.89 96.37 96.98Q96.37 99.53 98.07 99.53Q99.93 99.53 102.56 96.51Q104.73 93.96 106.93 90.44Q109.14 86.91 111.19 83.16Q113.24 79.41 114.79 76.23Q115.64 74.53 117.81 74.53L122.06 74.53Q119.82 76.08 118.62 78.56Q117.42 81.03 115.95 84.90Q114.32 89.16 112.85 93.73Q111.38 98.29 109.60 103.09Q113.39 101.77 115.95 99.69Q118.50 97.60 120.48 94.31Q122.45 91.02 124.46 86.37Q125.39 86.37 125.39 87.07Q123.69 90.63 122.29 93.34Q120.90 96.05 119.20 98.10Q117.50 100.15 114.94 101.89Q112.39 103.63 108.36 105.26Q106.51 108.59 104.15 112.18Q101.78 115.78 98.81 118.92Q95.83 122.05 92.23 124.03Q88.63 126 84.29 126M82.44 124.45Q84.99 124.45 87.70 122.90Q90.41 121.36 92.96 119Q95.52 116.64 97.64 114.20Q99.77 111.76 101.09 109.90Q101.48 109.36 101.94 108.51Q102.40 107.66 102.87 106.88Q99.08 107.89 94.55 109.09Q90.02 110.29 86.69 111.76Q82.98 113.31 80.85 116.17Q78.72 119.03 78.72 121.28Q78.72 122.67 79.61 123.56Q80.50 124.45 82.44 124.45M128.10 101.54Q125.24 101.54 123.88 99.80Q122.53 98.06 122.53 95.66Q122.53 93.18 123.22 90.55Q123.92 87.92 124.46 86.14Q125.70 81.81 127.60 76.89Q129.49 71.98 131.78 67.22Q134.06 62.46 136.30 58.66Q138.08 55.65 140.13 54.14Q142.19 52.63 143.73 52.63Q144.97 52.63 145.71 53.52Q146.44 54.41 146.44 56.19Q146.44 57.43 146.02 59.13Q145.59 60.83 144.59 63Q141.88 69.04 138.12 75.07Q134.37 81.11 128.64 86.37Q127.71 88.54 127.09 91.02Q126.47 93.49 126.47 95.04Q126.47 99.84 129.73 99.84Q132.20 99.84 135.22 96.24Q138.24 92.64 140.95 86.37Q141.26 86.37 141.57 86.49Q141.88 86.61 141.88 87.07Q141.02 89.16 139.75 91.67Q138.47 94.19 136.81 96.43Q135.14 98.68 132.98 100.11Q130.81 101.54 128.10 101.54M129.26 83.90Q132.05 81.03 134.68 77.28Q137.31 73.53 139.59 69.46Q141.88 65.40 143.42 61.76Q143.97 60.60 144.31 59.21Q144.66 57.81 144.66 56.88Q144.66 55.80 144.12 55.80Q143.81 55.80 143.19 56.38Q142.57 56.96 141.57 58.36Q140.10 60.29 138.35 63.62Q136.61 66.95 134.83 70.74Q133.05 74.53 131.58 78.05Q130.11 81.57 129.26 83.90M144.59 101.54Q141.72 101.54 140.37 99.80Q139.01 98.06 139.01 95.66Q139.01 93.18 139.71 90.55Q140.41 87.92 140.95 86.14Q142.19 81.81 144.08 76.89Q145.98 71.98 148.26 67.22Q150.54 62.46 152.79 58.66Q154.57 55.65 156.62 54.14Q158.67 52.63 160.22 52.63Q161.46 52.63 162.19 53.52Q162.93 54.41 162.93 56.19Q162.93 57.43 162.50 59.13Q162.08 60.83 161.07 63Q158.36 69.04 154.61 75.07Q150.85 81.11 145.13 86.37Q144.20 88.54 143.58 91.02Q142.96 93.49 142.96 95.04Q142.96 99.84 146.21 99.84Q148.69 99.84 151.71 96.24Q154.72 92.64 157.43 86.37Q157.74 86.37 158.05 86.49Q158.36 86.61 158.36 87.07Q157.51 89.16 156.23 91.67Q154.96 94.19 153.29 96.43Q151.63 98.68 149.46 100.11Q147.29 101.54 144.59 101.54M145.75 83.90Q148.53 81.03 151.16 77.28Q153.80 73.53 156.08 69.46Q158.36 65.40 159.91 61.76Q160.45 60.60 160.80 59.21Q161.15 57.81 161.15 56.88Q161.15 55.80 160.61 55.80Q160.30 55.80 159.68 56.38Q159.06 56.96 158.05 58.36Q156.58 60.29 154.84 63.62Q153.10 66.95 151.32 70.74Q149.54 74.53 148.07 78.05Q146.60 81.57 145.75 83.90M174.23 101.54Q172.45 101.54 171.09 100.54Q169.74 99.53 169.74 96.43Q169.74 95.12 169.93 93.96Q170.13 92.80 170.44 91.48Q169.74 92.64 168.50 94.34Q167.26 96.05 165.75 97.67Q164.24 99.30 162.66 100.38Q161.07 101.47 159.68 101.47Q157.67 101.47 156.43 99.65Q155.19 97.83 155.19 94.89Q155.19 91.71 156.66 88.08Q158.13 84.44 160.68 81.11Q163.24 77.78 166.57 75.69Q169.89 73.60 173.53 73.60Q175.31 73.60 176.94 74.18Q178.56 74.76 179.80 76.08Q180.34 76.62 180.34 77.32Q180.34 77.78 179.96 78.09Q179.57 78.40 178.95 78.25Q178.10 75.54 175.31 75.54Q174 75.54 172.29 76.39Q170.20 77.47 167.84 79.83Q165.48 82.19 163.43 85.17Q161.38 88.15 160.06 91.17Q158.75 94.19 158.75 96.67Q158.75 99.22 160.68 99.22Q162.39 99.22 164.21 97.60Q166.02 95.97 167.69 93.53Q169.35 91.09 170.75 88.69Q172.14 86.30 172.91 84.82Q174.07 82.74 175.08 81.34Q176.09 79.95 177.94 79.95Q178.79 79.95 179.65 80.18Q180.50 80.41 181.43 80.26Q179.10 82.58 177.36 85.75Q175.62 88.93 174.69 91.98Q173.76 95.04 173.76 97.13Q173.76 99.45 175.31 99.45Q176.55 99.45 177.98 98.06Q179.41 96.67 180.77 94.54Q182.12 92.41 183.28 90.20Q184.44 88 185.14 86.37Q185.53 86.37 185.80 86.45Q186.07 86.53 186.07 87.07Q185.99 87.38 185.80 87.73Q185.61 88.08 185.22 88.93Q184.60 90.17 183.52 92.26Q182.43 94.34 180.96 96.47Q179.49 98.60 177.79 100.07Q176.09 101.54 174.23 101.54"/>
+
+      <!-- Subtitle -->
+      <text x="2" y="156" fill="#E4E4E7" font-size="19" font-weight="500" class="sans">
+        Zero-Setup Studio for Uncensored Local LLMs &amp; Multimodal AI
+      </text>
+      <text x="2" y="181" fill="#8E93A0" font-size="13.5" class="sans">
+        Chat · Coding Agents · Vision VLMs · Local Whisper Voice · SQLite FTS5
+      </text>
+
+      <!-- Clean Capability Chips -->
+      <g transform="translate(0, 204)">
+        <rect x="0" y="0" width="136" height="30" rx="8" fill="#131024" stroke="#8162E8" stroke-width="1"/>
+        <text x="68" y="19" text-anchor="middle" fill="#A688F3" font-size="11.5" font-weight="600" class="mono">LOCAL LLMs</text>
+
+        <rect x="148" y="0" width="152" height="30" rx="8" fill="#08181C" stroke="#2A89A0" stroke-width="1"/>
+        <text x="224" y="19" text-anchor="middle" fill="#2A89A0" font-size="11.5" font-weight="600" class="mono">MULTIMODAL AI</text>
+
+        <rect x="312" y="0" width="150" height="30" rx="8" fill="#0E1219" stroke="#205E73" stroke-width="1"/>
+        <text x="387" y="19" text-anchor="middle" fill="#E4E4E7" font-size="11.5" font-weight="600" class="mono">UNCENSORED</text>
+      </g>
+    </g>
+
+    <!-- Bottom Static Precision Spec Rail -->
+    <line x1="24" y1="290" x2="1176" y2="290" stroke="url(#staticHairline)" stroke-width="1"/>
+    <g transform="translate(56, 316)" class="mono" font-size="10.5" letter-spacing="1.6" fill="#8E93A0">
+      <text x="0" y="0">TAURI v2 + RUST</text>
+      <text x="172" y="0" fill="#205E73">/</text>
+      <text x="196" y="0">REACT 19</text>
+      <text x="298" y="0" fill="#205E73">/</text>
+      <text x="322" y="0">AUTO SIDECARS</text>
+      <text x="470" y="0" fill="#205E73">/</text>
+      <text x="494" y="0">DIFF APPROVAL GATES</text>
+      <text x="698" y="0" fill="#205E73">/</text>
+      <text x="722" y="0">MCP JSON-RPC 2.0</text>
+      <text x="1088" y="0" text-anchor="end" fill="#A688F3">v0.3.0-beta.1 · MIT</text>
+    </g>
+  </g>
+
+  <!-- Crisp Border Frame -->
+  <rect x="2" y="2" width="1196" height="336" rx="20" fill="none" stroke="#205E73" stroke-opacity="0.7" stroke-width="1.5"/>
+</svg>

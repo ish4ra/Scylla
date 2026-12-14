@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Scylla — Zero-Setup Studio for Uncensored Local LLMs &amp; Multimodal AI">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#000000"/>
+      <stop offset="55%" stop-color="#05080D"/>
+      <stop offset="100%" stop-color="#080713"/>
+    </linearGradient>
+
+    <radialGradient id="tealBloom" cx="24%" cy="80%" r="46%">
+      <stop offset="0%" stop-color="#0D4A4B" stop-opacity="0.52"/>
+      <stop offset="52%" stop-color="#205E73" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="violetBloom" cx="80%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#544BC8" stop-opacity="0.44"/>
+      <stop offset="50%" stop-color="#8162E8" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Mathematically seamless infinite Aurora ribbon gradient:
+         spreadMethod="repeat" with periodic stops (0% == 100%) and translate by exact period (420px)
+         guarantees zero pause, zero jump, and continuous liquid flow across all 6 letters forever. -->
+    <linearGradient id="wordmarkFlow" gradientUnits="userSpaceOnUse" spreadMethod="repeat" x1="0" y1="0" x2="351" y2="0">
+      <stop offset="0%" stop-color="#F5F3FF"/>
+      <stop offset="16%" stop-color="#A688F3"/>
+      <stop offset="34%" stop-color="#8162E8"/>
+      <stop offset="52%" stop-color="#2A89A0"/>
+      <stop offset="70%" stop-color="#544BC8"/>
+      <stop offset="86%" stop-color="#A688F3"/>
+      <stop offset="100%" stop-color="#F5F3FF"/>
+      <animateTransform
+        attributeName="gradientTransform"
+        type="translate"
+        from="0 0"
+        to="351 0"
+        dur="7s"
+        repeatCount="indefinite"/>
+    </linearGradient>
+
+    <filter id="wordmarkGlow" x="-8%" y="-20%" width="116%" height="140%">
+      <feGaussianBlur stdDeviation="3.5" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 0.28 0" result="softBlur"/>
+      <feMerge>
+        <feMergeNode in="softBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <linearGradient id="backStrandGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D4A4B"/>
+      <stop offset="35%" stop-color="#0F766E"/>
+      <stop offset="70%" stop-color="#205E73"/>
+      <stop offset="100%" stop-color="#2A89A0"/>
+    </linearGradient>
+
+    <linearGradient id="frontStrandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#544BC8"/>
+      <stop offset="45%" stop-color="#8162E8"/>
+      <stop offset="75%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#A688F3"/>
+    </linearGradient>
+
+    <linearGradient id="staticHairline" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#205E73" stop-opacity="0.15"/>
+      <stop offset="35%" stop-color="#2A89A0" stop-opacity="0.55"/>
+      <stop offset="70%" stop-color="#8162E8" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#A688F3" stop-opacity="0.15"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <pattern id="microGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#205E73" stroke-opacity="0.12" stroke-width="0.75"/>
+    </pattern>
+
+    <clipPath id="frameClip">
+      <rect x="2" y="2" width="1196" height="336" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  </style>
+
+  <!-- Outer OLED Frame -->
+  <g clip-path="url(#frameClip)">
+    <rect x="0" y="0" width="1200" height="340" fill="url(#bgGrad)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#microGrid)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#tealBloom)"/>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#violetBloom)"/>
+
+    <!-- Flowing Dual-Strand Aurora Ribbons (Right Visual Space) -->
+    <g opacity="0.92" filter="url(#softGlow)">
+      <!-- Back Teal Strand -->
+      <path fill="none" stroke="url(#backStrandGrad)" stroke-width="6" stroke-linecap="round"
+        d="M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72">
+        <animate attributeName="d" dur="9s" repeatCount="indefinite"
+          values="M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72;
+                  M 600 310 C 740 238, 795 122, 938 108 C 1065 94, 1112 78, 1225 56;
+                  M 600 325 C 725 270, 770 95, 925 128 C 1055 155, 1110 46, 1225 72"/>
+      </path>
+      <path fill="none" stroke="#2A89A0" stroke-width="1.6" stroke-opacity="0.55"
+        d="M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84">
+        <animate attributeName="d" dur="9s" repeatCount="indefinite"
+          values="M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84;
+                  M 622 322 C 758 252, 810 138, 954 122 C 1078 108, 1126 92, 1235 70;
+                  M 622 338 C 745 282, 790 112, 942 142 C 1070 168, 1122 60, 1235 84"/>
+      </path>
+
+      <!-- Front Violet Strand -->
+      <path fill="none" stroke="url(#frontStrandGrad)" stroke-width="7" stroke-linecap="round"
+        d="M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228">
+        <animate attributeName="d" dur="8s" repeatCount="indefinite"
+          values="M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228;
+                  M 565 46 C 712 96, 774 202, 922 214 C 1054 226, 1098 228, 1225 246;
+                  M 565 28 C 700 68, 758 228, 912 194 C 1048 164, 1102 262, 1225 228"/>
+      </path>
+      <path fill="none" stroke="#A688F3" stroke-width="1.8" stroke-opacity="0.65"
+        d="M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214">
+        <animate attributeName="d" dur="8s" repeatCount="indefinite"
+          values="M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214;
+                  M 582 32 C 728 82, 788 188, 936 200 C 1066 212, 1110 214, 1235 232;
+                  M 582 16 C 715 56, 774 214, 926 180 C 1060 150, 1114 248, 1235 214"/>
+      </path>
+    </g>
+
+    <!-- Subtle Corner Reticles -->
+    <g stroke="#205E73" stroke-width="1.4" fill="none" opacity="0.75">
+      <path d="M 22 40 L 22 22 L 40 22"/>
+      <path d="M 1160 22 L 1178 22 L 1178 40"/>
+      <path d="M 22 300 L 22 318 L 40 318"/>
+      <path d="M 1160 318 L 1178 318 L 1178 300"/>
+    </g>
+
+    <!-- Left Clean Editorial Identity Block -->
+    <g transform="translate(56, 44)">
+      <!-- Live Local Status Pill -->
+      <rect x="0" y="0" width="356" height="28" rx="14" fill="#081216" stroke="#205E73" stroke-width="1"/>
+      <circle cx="16" cy="14" r="4" fill="#2A89A0">
+        <animate attributeName="opacity" values="1;0.35;1" dur="2.6s" repeatCount="indefinite"/>
+      </circle>
+      <text x="30" y="18" fill="#A688F3" font-size="10.5" font-weight="600" letter-spacing="1.4" class="mono">RUNNING LOCALLY · 100% OFFLINE STUDIO</text>
+
+      <!-- Custom Sculpted Neo-Geometric Vector Wordmark ("SCYLLA")
+           Single compound path in shared 0..414 space so the repeating Aurora gradient
+           flows seamlessly letter-to-letter with zero external font dependency -->
+      <path fill="url(#wordmarkFlow)" filter="url(#wordmarkGlow)" d="M26.04 110.59Q19.91 110.59 14.99 108.49Q10.08 106.39 7.22 102.44Q4.37 98.49 4.28 93.12L16.88 93.12Q17.14 96.73 19.45 98.83Q21.76 100.93 25.79 100.93Q29.90 100.93 32.26 98.95Q34.61 96.98 34.61 93.79Q34.61 91.18 33.01 89.50Q31.42 87.82 29.02 86.86Q26.63 85.89 22.43 84.72Q16.72 83.04 13.15 81.40Q9.58 79.76 7.01 76.44Q4.45 73.12 4.45 67.58Q4.45 62.37 7.06 58.51Q9.66 54.64 14.36 52.59Q19.07 50.53 25.12 50.53Q34.19 50.53 39.86 54.94Q45.53 59.35 46.12 67.24L33.18 67.24Q33.01 64.22 30.62 62.25Q28.22 60.27 24.28 60.27Q20.83 60.27 18.77 62.04Q16.72 63.80 16.72 67.16Q16.72 69.51 18.27 71.07Q19.82 72.62 22.13 73.59Q24.44 74.55 28.64 75.81Q34.36 77.49 37.97 79.17Q41.58 80.85 44.18 84.21Q46.79 87.57 46.79 93.03Q46.79 97.74 44.35 101.77Q41.92 105.80 37.21 108.19Q32.51 110.59 26.04 110.59 M62.10 80.60Q62.10 71.95 66 65.10Q69.91 58.26 76.67 54.43Q83.43 50.61 91.83 50.61Q101.66 50.61 109.05 55.65Q116.44 60.69 119.38 69.60L105.86 69.60Q103.84 65.40 100.19 63.30Q96.54 61.20 91.75 61.20Q86.62 61.20 82.63 63.59Q78.64 65.98 76.42 70.35Q74.19 74.72 74.19 80.60Q74.19 86.40 76.42 90.81Q78.64 95.22 82.63 97.61Q86.62 100 91.75 100Q96.54 100 100.19 97.86Q103.84 95.72 105.86 91.52L119.38 91.52Q116.44 100.51 109.09 105.51Q101.74 110.50 91.83 110.50Q83.43 110.50 76.67 106.68Q69.91 102.86 66 96.06Q62.10 89.25 62.10 80.60 M170.98 51.37L184.08 51.37L164.26 89.59L164.26 110L152.50 110L152.50 89.59L132.59 51.37L145.86 51.37L158.46 78.16 M 212.1 49.0 L 222.1 49.0 L 208.1 112.1 L 198.1 112.1 Z M 234.1 49.0 L 244.1 49.0 L 230.1 112.1 L 220.1 112.1 Z M302.51 110L298.65 98.83L275.30 98.83L271.43 110L259.08 110L280.17 51.28L293.86 51.28L314.94 110L302.51 110M278.49 89.42L295.46 89.42L286.97 64.89"/>
+
+      <!-- Subtitle -->
+      <text x="2" y="144" fill="#E4E4E7" font-size="19" font-weight="500" class="sans">
+        Zero-Setup Studio for Uncensored Local LLMs &amp; Multimodal AI
+      </text>
+      <text x="2" y="170" fill="#8E93A0" font-size="13.5" class="sans">
+        Chat · Coding Agents · Vision VLMs · Local Whisper Voice · SQLite FTS5
+      </text>
+
+      <!-- Clean Capability Chips -->
+      <g transform="translate(0, 194)">
+        <rect x="0" y="0" width="136" height="30" rx="8" fill="#131024" stroke="#8162E8" stroke-width="1"/>
+        <text x="68" y="19" text-anchor="middle" fill="#A688F3" font-size="11.5" font-weight="600" class="mono">LOCAL LLMs</text>
+
+        <rect x="148" y="0" width="152" height="30" rx="8" fill="#08181C" stroke="#2A89A0" stroke-width="1"/>
+        <text x="224" y="19" text-anchor="middle" fill="#2A89A0" font-size="11.5" font-weight="600" class="mono">MULTIMODAL AI</text>
+
+        <rect x="312" y="0" width="150" height="30" rx="8" fill="#0E1219" stroke="#205E73" stroke-width="1"/>
+        <text x="387" y="19" text-anchor="middle" fill="#E4E4E7" font-size="11.5" font-weight="600" class="mono">UNCENSORED</text>
+      </g>
+    </g>
+
+    <!-- Bottom Static Precision Spec Rail -->
+    <line x1="24" y1="290" x2="1176" y2="290" stroke="url(#staticHairline)" stroke-width="1"/>
+    <g transform="translate(56, 316)" class="mono" font-size="10.5" letter-spacing="1.6" fill="#8E93A0">
+      <text x="0" y="0">TAURI v2 + RUST</text>
+      <text x="172" y="0" fill="#205E73">/</text>
+      <text x="196" y="0">REACT 19</text>
+      <text x="298" y="0" fill="#205E73">/</text>
+      <text x="322" y="0">AUTO SIDECARS</text>
+      <text x="470" y="0" fill="#205E73">/</text>
+      <text x="494" y="0">DIFF APPROVAL GATES</text>
+      <text x="698" y="0" fill="#205E73">/</text>
+      <text x="722" y="0">MCP JSON-RPC 2.0</text>
+      <text x="1088" y="0" text-anchor="end" fill="#A688F3">v0.3.0-beta.1 · MIT</text>
+    </g>
+  </g>
+
+  <!-- Crisp Border Frame -->
+  <rect x="2" y="2" width="1196" height="336" rx="20" fill="none" stroke="#205E73" stroke-opacity="0.7" stroke-width="1.5"/>
+</svg>
