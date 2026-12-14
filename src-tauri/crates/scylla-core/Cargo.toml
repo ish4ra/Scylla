@@ -1,6 +1,6 @@
 [package]
 name = "scylla-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "Core hardware scanning, eligibility scoring, local engine orchestration, downloads, and agent tools for Scylla"
 authors = ["Ishara Lakshan <ishara@tuta.io>"]
 license = "MIT"
@@ -14,3 +14,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = "0.3"
 dirs = "6"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+base64 = "0.22"
+similar = "2"
+uuid = { version = "1", features = ["v4"] }

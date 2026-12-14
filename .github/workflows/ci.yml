@@ -30,3 +30,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run scylla-core unit tests
         run: cargo test -p scylla-core --manifest-path src-tauri/Cargo.toml
+
+  tauri-desktop-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - name: Verify Tauri v2 desktop crate compilation
+        run: cargo check --manifest-path src-tauri/Cargo.toml
