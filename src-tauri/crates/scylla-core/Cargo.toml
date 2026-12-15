@@ -1,6 +1,6 @@
 [package]
 name = "scylla-core"
-version = "0.3.0-beta.1"
+version = "0.4.0-beta.1"
 description = "Core hardware scanning, eligibility scoring, local engine orchestration, downloads, and agent tools for Scylla"
 authors = ["Ishara Lakshan <ishara@tuta.io>"]
 license = "MIT"

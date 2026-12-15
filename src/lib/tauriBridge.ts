@@ -41,7 +41,7 @@ declare global {
   }
 }
 
-export const APP_VERSION_FALLBACK = "0.3.0-beta.1";
+export const APP_VERSION_FALLBACK = "0.4.0-beta.1";
 const PREVIEW_THREADS_KEY = "scylla.threads.preview.v3";
 const PREVIEW_SETTINGS_KEY = "scylla.settings.preview.v3";
 const PREVIEW_PERSONAS_KEY = "scylla.personas.preview.v4";
