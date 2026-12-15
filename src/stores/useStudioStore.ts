@@ -19,11 +19,15 @@ import {
   detectLocalRuntimes,
   downloadModelToLocal,
   exportThreadFromDb,
+  getCompanionClientConfig,
+  getCompanionHostStatus,
+  getMobileEngineStatus,
   getUpdaterConfig,
   indexRagDocument,
   indexRagWorkspace,
   inspectManagedSidecars,
   installAppUpdate,
+  isAndroidHardware,
   isTauriDesktop,
   listInstalledModels,
   listMcpServers,
@@ -32,16 +36,22 @@ import {
   listRagSources,
   listenTauriEvent,
   listWorkspaceFiles,
+  loadMobileModel,
   loadSessionState,
+  parseCompanionPairingUri,
   previewWorkspaceFileDiff,
+  probeCompanionHost,
   provisionManagedSidecar,
   readWorkspaceFile,
   relaunchApp,
   removeMcpServer,
+  rotateCompanionToken,
   runComfyUiMedia,
+  runCompanionMedia,
   runLocalChatStream,
   runWorkspaceShellCommand,
   sampleHardwareTelemetry,
+  saveCompanionClientConfig,
   saveThreadToDb,
   scanDeviceHardware,
   searchConversations,
@@ -50,14 +60,18 @@ import {
   setAppSetting,
   setUpdateChannel,
   SIMULATION_PROFILES,
+  startCompanionHost,
   startManagedComfyUi,
   startManagedLlamaServer,
   startManagedMlxServer,
   startManagedWhisperServer,
+  stopCompanionHost,
   stopManagedSidecar,
   synthesizeLocalTts,
   togglePersonaPin,
   transcribeLocalAudio,
+  transcribeViaCompanion,
+  unloadMobileModel,
   upsertMcpServer,
   upsertPersona,
   writeWorkspaceFile,
@@ -69,6 +83,9 @@ import type {
   AudioTranscriptionResult,
   CatalogModel,
   ChatMessagePayload,
+  CompanionClientConfig,
+  CompanionHostStatus,
+  CompanionRemoteStatus,
   ConversationSearchHit,
   DetectedRuntime,
   DownloadProgressEvent,
@@ -81,6 +98,7 @@ import type {
   McpServerConfig,
   McpToolInfo,
   ModelCategory,
+  NativeMobileEngineStatus,
   OpenAiToolCall,
   PersonaPreset,
   RagSearchHit,
@@ -170,13 +188,32 @@ interface StudioState {
   updateProgress: UpdateProgressEvent | null;
   updateInstallResult: UpdateInstallResult | null;
   updateError: string | null;
+  mobileDrawerOpen: boolean;
+  mobileEngine: NativeMobileEngineStatus | null;
+  mobileEngineBusy: boolean;
+  mobileEngineError: string | null;
+  companionHost: CompanionHostStatus | null;
+  companionConfig: CompanionClientConfig;
+  companionRemote: CompanionRemoteStatus | null;
+  companionBusy: boolean;
+  companionError: string | null;
   theme: ThemeConfig;
 
   setActiveNav: (nav: NavSection) => void;
+  setMobileDrawerOpen: (open: boolean) => void;
   bootstrap: () => Promise<void>;
   rescanHardware: () => Promise<void>;
   pollHardwareTelemetry: () => Promise<void>;
   applySimulatedHardware: (profileKey: keyof typeof SIMULATION_PROFILES) => void;
+  refreshMobileEngine: () => Promise<void>;
+  loadOnDeviceMobileModel: (model: CatalogModel) => Promise<void>;
+  unloadOnDeviceMobileModel: () => Promise<void>;
+  startDesktopCompanionHost: (port?: number) => Promise<void>;
+  stopDesktopCompanionHost: () => Promise<void>;
+  rotateDesktopCompanionToken: () => Promise<void>;
+  updateCompanionClientConfig: (config: CompanionClientConfig) => Promise<void>;
+  pairCompanionFromUri: (uri: string) => Promise<void>;
+  testCompanionConnection: () => Promise<CompanionRemoteStatus | null>;
   provisionSidecar: (kind: SidecarKind) => Promise<void>;
   launchLlamaWithModel: (model: CatalogModel) => Promise<void>;
   launchMlxWithModel: (modelRef: string) => Promise<void>;
@@ -217,6 +254,13 @@ interface StudioState {
     filename: string;
     language?: string;
   }) => Promise<AudioTranscriptionResult | null>;
+  appendLocalTranscript: (item: {
+    sourceName: string;
+    text: string;
+    language?: string | null;
+    engine: string;
+    elapsedMs: number;
+  }) => void;
   speakLocalText: (params: {
     text: string;
     voice?: string;
@@ -638,10 +682,21 @@ export const useStudioStore = create<StudioState>((set, get) => {
     updateProgress: null,
     updateInstallResult: null,
     updateError: null,
+    mobileDrawerOpen: false,
+    mobileEngine: null,
+    mobileEngineBusy: false,
+    mobileEngineError: null,
+    companionHost: null,
+    companionConfig: { enabled: false, host: "", token: "", autoFallback: true },
+    companionRemote: null,
+    companionBusy: false,
+    companionError: null,
     theme: initialTheme,
 
+    setMobileDrawerOpen: (open) => set({ mobileDrawerOpen: open }),
+
     setActiveNav: (nav) => {
-      set({ activeNav: nav });
+      set({ activeNav: nav, mobileDrawerOpen: false });
       if (
         nav === "chat" ||
         nav === "coding" ||
@@ -765,6 +820,9 @@ export const useStudioStore = create<StudioState>((set, get) => {
           updaterConfig,
           ragSources,
           initialTelemetry,
+          mobileEngine,
+          companionHost,
+          companionConfig,
         ] = await Promise.all([
           detectLocalRuntimes(),
           listInstalledModels(),
@@ -774,7 +832,18 @@ export const useStudioStore = create<StudioState>((set, get) => {
           getUpdaterConfig(),
           listRagSources(),
           sampleHardwareTelemetry(hw),
+          getMobileEngineStatus(),
+          getCompanionHostStatus(),
+          getCompanionClientConfig(),
         ]);
+
+        let companionRemote: CompanionRemoteStatus | null = null;
+        if (companionConfig.enabled && companionConfig.host && companionConfig.token) {
+          companionRemote = await probeCompanionHost(
+            companionConfig.host,
+            companionConfig.token
+          ).catch(() => null);
+        }
 
         const personas =
           sessionSnap.personas && sessionSnap.personas.length > 0
@@ -783,8 +852,34 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
         let restoredThreads = sessionSnap.threads;
         if (restoredThreads.length === 0) {
-          restoredThreads = INITIAL_THREADS;
-          void saveThreadToDb(INITIAL_THREADS[0]);
+          const isMobile = isAndroidHardware(hw);
+          const defaultModel = pickBestModelForMode(hw, isMobile ? "chat" : "coding", true);
+          const seedThread: StudioThread = isMobile
+            ? {
+                id: "thread-mobile-1",
+                title: "On-Device Mobile Chat",
+                mode: "chat",
+                modelId: defaultModel.id,
+                uncensoredMode: true,
+                workspacePath: hw.models_dir,
+                personaId: "persona-scylla-unfiltered",
+                ragEnabled: true,
+                updatedAt: Date.now(),
+                messages: [
+                  {
+                    id: "msg-mobile-welcome",
+                    role: "assistant",
+                    modelName: defaultModel.name,
+                    reasoning: `Detected Android ARM64 (${hw.cpu_brand}, ${hw.total_ram_gb} GB RAM, LMK-safe budget ${hw.android_lmk_budget_gb ?? "?"} GB). In-process llama.cpp ready for 100% offline phone inference.`,
+                    content:
+                      "Scylla Android is ready. Download a mobile-first GGUF (`Qwen3 1.7B`, `Qwen3 4B Abliterated`, or `Gemma 3 4B Vision`) in **Model Hub** and tap **Load On-Device** to run 100% offline — or pair **Desktop Companion** in **Customize** to offload heavy 14B–24B & ComfyUI jobs over Wi-Fi.",
+                    createdAt: Date.now(),
+                  },
+                ],
+              }
+            : INITIAL_THREADS[0];
+          restoredThreads = [seedThread];
+          void saveThreadToDb(seedThread);
         }
         const restoredActiveId =
           sessionSnap.activeThreadId &&
@@ -803,8 +898,13 @@ export const useStudioStore = create<StudioState>((set, get) => {
           ragSources,
           threads: restoredThreads,
           activeThreadId: restoredActiveId,
+          activeNav: isAndroidHardware(hw) ? "chat" : get().activeNav,
           dbPath: sessionSnap.dbPath,
           updaterConfig,
+          mobileEngine,
+          companionHost,
+          companionConfig,
+          companionRemote,
           hardwareScanning: false,
         });
       } catch {
@@ -1027,9 +1127,15 @@ export const useStudioStore = create<StudioState>((set, get) => {
     clearHfResults: () => set({ hfResults: [], hfError: null }),
 
     downloadModel: async (model) => {
-      set((s) => ({ downloadingIds: { ...s.downloadingIds, [model.id]: true } }));
+      set((s) => ({
+        downloadingIds: { ...s.downloadingIds, [model.id]: true },
+        mobileEngineError: null,
+      }));
       try {
         await downloadModelToLocal(model.downloadUrl, model.filename);
+        if (model.mmprojDownloadUrl && model.mmprojFilename) {
+          await downloadModelToLocal(model.mmprojDownloadUrl, model.mmprojFilename);
+        }
         const installed = await listInstalledModels();
         const exists = installed.some((f) => f.filename === model.filename);
         const updated = exists
@@ -1052,13 +1158,17 @@ export const useStudioStore = create<StudioState>((set, get) => {
           delete next[model.id];
           const nextProg = { ...s.downloadProgress };
           delete nextProg[model.filename];
+          if (model.mmprojFilename) delete nextProg[model.mmprojFilename];
           return { installedModels: updated, downloadingIds: next, downloadProgress: nextProg };
         });
-      } catch {
+      } catch (err) {
         set((s) => {
           const next = { ...s.downloadingIds };
           delete next[model.id];
-          return { downloadingIds: next };
+          return {
+            downloadingIds: next,
+            mobileEngineError: err instanceof Error ? err.message : String(err),
+          };
         });
       }
     },
@@ -1335,22 +1445,38 @@ export const useStudioStore = create<StudioState>((set, get) => {
           ),
         }));
 
-        if (comfyOnline && isTauriDesktop()) {
+        const companionComfy =
+          isAndroidHardware(hardware) &&
+          get().companionConfig.enabled &&
+          Boolean(get().companionRemote?.reachable && get().companionRemote?.authenticated && get().companionRemote?.comfyuiOnline);
+
+        if ((comfyOnline || companionComfy) && isTauriDesktop()) {
           try {
             const dims = aspectToDimensions(aspect);
-            const rendered = await runComfyUiMedia({
-              comfyEndpoint: comfyOnline.endpoint,
-              prompt: displayPrompt,
-              width: dims.width,
-              height: dims.height,
-              steps,
-              seed,
-              kind: active.mode,
-            });
+            const rendered = companionComfy
+              ? await runCompanionMedia({
+                  prompt: displayPrompt,
+                  width: dims.width,
+                  height: dims.height,
+                  steps,
+                  seed,
+                  kind: active.mode,
+                })
+              : await runComfyUiMedia({
+                  comfyEndpoint: comfyOnline!.endpoint,
+                  prompt: displayPrompt,
+                  width: dims.width,
+                  height: dims.height,
+                  steps,
+                  seed,
+                  kind: active.mode,
+                });
             patchMessage(activeThreadId, msgId, (m) => ({
               ...m,
               elapsedMs: rendered.elapsed_ms,
-              content: `Rendered **${rendered.filename}** locally in ${(rendered.elapsed_ms / 1000).toFixed(1)}s.`,
+              content: companionComfy
+                ? `Rendered **${rendered.filename}** via Desktop Companion LAN in ${(rendered.elapsed_ms / 1000).toFixed(1)}s.`
+                : `Rendered **${rendered.filename}** locally in ${(rendered.elapsed_ms / 1000).toFixed(1)}s.`,
               mediaPreview: m.mediaPreview
                 ? { ...m.mediaPreview, status: "ready", dataUrl: rendered.data_url }
                 : undefined,
@@ -1382,16 +1508,56 @@ export const useStudioStore = create<StudioState>((set, get) => {
       }
       const ragCitations = ragHits.length > 0 ? ragHitsToCitations(ragHits) : undefined;
 
-      // Live local OpenAI-compatible SSE streaming + VLM multimodal payload + Persona + RAG + agent tool loop
-      const onlineLlm = runtimes.find((r) => r.kind === "llm" && r.online);
-      const allowTools = active.mode === "coding" || active.mode === "agentic";
+      // Resolve execution backend:
+      // - On Android: Hybrid Desktop Companion over LAN (if enabled & reachable), automatically
+      //   falling back to 100% offline in-process phone inference (`in-process://llama-cpp`) when away.
+      // - On Desktop: 100% unchanged local OpenAI-compatible sidecar/runtime routing.
+      let resolvedEndpoint: string | null = null;
+      let resolvedModelName: string = model.filename;
+      let resolvedDisplayName: string = model.name;
+      const isMobile = isAndroidHardware(hardware);
+      const { companionConfig, mobileEngine } = get();
+
+      if (isMobile && isTauriDesktop()) {
+        let companionReady = false;
+        if (companionConfig.enabled && companionConfig.host && companionConfig.token) {
+          const probe = await probeCompanionHost(
+            companionConfig.host,
+            companionConfig.token
+          ).catch(() => null);
+          set({ companionRemote: probe });
+          if (probe?.reachable && probe.authenticated && probe.loadedLlmModels.length > 0) {
+            companionReady = true;
+            resolvedEndpoint = "companion://desktop";
+            resolvedModelName = probe.loadedLlmModels[0] ?? "companion-auto";
+            resolvedDisplayName = `${resolvedModelName} (Desktop Companion)`;
+          }
+        }
+        if (!companionReady && (companionConfig.autoFallback || !companionConfig.enabled)) {
+          if (mobileEngine?.loaded) {
+            resolvedEndpoint = "in-process://llama-cpp";
+            resolvedModelName = mobileEngine.modelName ?? model.filename;
+            resolvedDisplayName = `${mobileEngine.modelName ?? model.name} (On-Device)`;
+          }
+        }
+      } else {
+        const onlineLlm = runtimes.find((r) => r.kind === "llm" && r.online);
+        if (onlineLlm && isTauriDesktop()) {
+          resolvedEndpoint = onlineLlm.endpoint;
+          resolvedModelName = onlineLlm.loaded_models[0] ?? model.filename;
+          resolvedDisplayName = onlineLlm.loaded_models[0] ?? model.name;
+        }
+      }
+
+      const allowTools =
+        !isMobile && (active.mode === "coding" || active.mode === "agentic");
       const assistantMsgId = `a-${Date.now()}`;
 
-      if (onlineLlm && isTauriDesktop()) {
+      if (resolvedEndpoint && isTauriDesktop()) {
         const placeholder: StudioMessage = {
           id: assistantMsgId,
           role: "assistant",
-          modelName: onlineLlm.loaded_models[0] ?? model.name,
+          modelName: resolvedDisplayName,
           content: "",
           ragCitations,
           createdAt: Date.now(),
@@ -1429,8 +1595,8 @@ export const useStudioStore = create<StudioState>((set, get) => {
           await runAgentTurn({
             threadId: activeThreadId,
             messageId: assistantMsgId,
-            endpoint: onlineLlm.endpoint,
-            modelName: onlineLlm.loaded_models[0] ?? model.filename,
+            endpoint: resolvedEndpoint,
+            modelName: resolvedModelName,
             workspacePath: active.workspacePath,
             messages: protocolHistory,
             temperature: activePersona?.temperature,
@@ -1671,12 +1837,19 @@ export const useStudioStore = create<StudioState>((set, get) => {
 
     transcribeAudioBlob: async (params) => {
       set({ audioBusy: true, audioError: null });
-      const whisperSidecar = get().sidecars.find((s) => s.kind === "whisper_server");
+      const { sidecars, hardware, companionConfig, companionRemote } = get();
+      const whisperSidecar = sidecars.find((s) => s.kind === "whisper_server");
+      const useCompanionWhisper =
+        isAndroidHardware(hardware) &&
+        companionConfig.enabled &&
+        Boolean(companionRemote?.reachable && companionRemote?.authenticated && companionRemote?.whisperOnline);
       try {
-        const res = await transcribeLocalAudio({
-          ...params,
-          whisperEndpoint: whisperSidecar?.endpoint,
-        });
+        const res = useCompanionWhisper
+          ? await transcribeViaCompanion(params)
+          : await transcribeLocalAudio({
+              ...params,
+              whisperEndpoint: whisperSidecar?.endpoint,
+            });
         const item: TranscriptHistoryItem = {
           id: `tr-${Date.now()}`,
           sourceName: params.filename,
@@ -1698,6 +1871,24 @@ export const useStudioStore = create<StudioState>((set, get) => {
         });
         return null;
       }
+    },
+
+    appendLocalTranscript: (params) => {
+      const cleaned = params.text.trim();
+      if (!cleaned) return;
+      const item: TranscriptHistoryItem = {
+        id: `tr-${Date.now()}`,
+        sourceName: params.sourceName,
+        text: cleaned,
+        language: params.language ?? null,
+        engine: params.engine,
+        elapsedMs: params.elapsedMs,
+        createdAt: Date.now(),
+      };
+      set((s) => ({
+        audioError: null,
+        transcripts: [item, ...s.transcripts].slice(0, 30),
+      }));
     },
 
     speakLocalText: async (params) => {
@@ -1937,6 +2128,152 @@ export const useStudioStore = create<StudioState>((set, get) => {
         await relaunchApp();
       } catch (err) {
         set({ updateError: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    refreshMobileEngine: async () => {
+      try {
+        const [mobileEngine, runtimes] = await Promise.all([
+          getMobileEngineStatus(),
+          detectLocalRuntimes(),
+        ]);
+        set({ mobileEngine, runtimes });
+      } catch {
+        // ignore transient refresh failures
+      }
+    },
+
+    loadOnDeviceMobileModel: async (model) => {
+      const { hardware, installedModels } = get();
+      const local = installedModels.find((f) => f.filename === model.filename);
+      if (!local) {
+        set({
+          mobileEngineError: `Download ${model.filename} from Model Hub first before loading on-device.`,
+        });
+        return;
+      }
+      const elig = evaluateEligibility(hardware, model);
+      set({ mobileEngineBusy: true, mobileEngineError: null });
+      try {
+        const mobileEngine = await loadMobileModel({
+          modelPath: local.path,
+          ctxSize: Math.min(model.contextLength ?? 4096, 4096),
+          gpuLayers: elig.recommended_gpu_layers,
+        });
+        const runtimes = await detectLocalRuntimes();
+        set({ mobileEngine, runtimes, mobileEngineBusy: false });
+      } catch (err) {
+        set({
+          mobileEngineBusy: false,
+          mobileEngineError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    unloadOnDeviceMobileModel: async () => {
+      set({ mobileEngineBusy: true, mobileEngineError: null });
+      try {
+        const mobileEngine = await unloadMobileModel();
+        const runtimes = await detectLocalRuntimes();
+        set({ mobileEngine, runtimes, mobileEngineBusy: false });
+      } catch (err) {
+        set({
+          mobileEngineBusy: false,
+          mobileEngineError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    startDesktopCompanionHost: async (port) => {
+      set({ companionBusy: true, companionError: null });
+      try {
+        const companionHost = await startCompanionHost(port);
+        set({ companionHost, companionBusy: false });
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    stopDesktopCompanionHost: async () => {
+      set({ companionBusy: true, companionError: null });
+      try {
+        const companionHost = await stopCompanionHost();
+        set({ companionHost, companionBusy: false });
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    rotateDesktopCompanionToken: async () => {
+      set({ companionBusy: true, companionError: null });
+      try {
+        const companionHost = await rotateCompanionToken();
+        set({ companionHost, companionBusy: false });
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    updateCompanionClientConfig: async (config) => {
+      set({ companionBusy: true, companionError: null });
+      try {
+        const saved = await saveCompanionClientConfig(config);
+        let companionRemote: CompanionRemoteStatus | null = null;
+        if (saved.enabled && saved.host && saved.token) {
+          companionRemote = await probeCompanionHost(saved.host, saved.token);
+        }
+        set({ companionConfig: saved, companionRemote, companionBusy: false });
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    pairCompanionFromUri: async (uri) => {
+      set({ companionBusy: true, companionError: null });
+      try {
+        const parsed = await parseCompanionPairingUri(uri);
+        const saved = await saveCompanionClientConfig(parsed);
+        const companionRemote = await probeCompanionHost(saved.host, saved.token);
+        set({ companionConfig: saved, companionRemote, companionBusy: false });
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    testCompanionConnection: async () => {
+      const { companionConfig } = get();
+      if (!companionConfig.host || !companionConfig.token) {
+        set({
+          companionError: "Enter Desktop LAN Host & Bearer Token (or paste a Pairing URI) first.",
+        });
+        return null;
+      }
+      set({ companionBusy: true, companionError: null });
+      try {
+        const remote = await probeCompanionHost(companionConfig.host, companionConfig.token);
+        set({ companionRemote: remote, companionBusy: false });
+        return remote;
+      } catch (err) {
+        set({
+          companionBusy: false,
+          companionError: err instanceof Error ? err.message : String(err),
+        });
+        return null;
       }
     },
 

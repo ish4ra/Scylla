@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { isAndroidHardware } from "../lib/tauriBridge";
 import { useStudioStore, type NavSection } from "../stores/useStudioStore";
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof MessageSquare }> = [
@@ -27,7 +28,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof MessageSqua
   { id: "settings", label: "Customize", icon: SlidersHorizontal },
 ];
 
-export function Sidebar() {
+export function Sidebar({ onCloseMobile }: { onCloseMobile?: () => void }) {
   const {
     activeNav,
     setActiveNav,
@@ -43,19 +44,41 @@ export function Sidebar() {
     hardware,
     hardwareScanning,
     runtimes,
+    mobileEngine,
+    companionConfig,
+    companionRemote,
   } = useStudioStore();
+
+  const isMobileHw = isAndroidHardware(hardware);
+  const companionComfyOnline = Boolean(
+    companionConfig.enabled &&
+      companionRemote?.reachable &&
+      companionRemote?.authenticated &&
+      companionRemote?.comfyuiOnline
+  );
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!isMobileHw) return true;
+    // Hide desktop-only ComfyUI Image/Video lanes on Android unless Desktop Companion ComfyUI is live
+    if ((item.id === "image" || item.id === "video") && !companionComfyOnline) {
+      return false;
+    }
+    return true;
+  });
 
   const gpuLabel = hardware.is_apple_silicon
     ? `${hardware.cpu_brand} Unified ${hardware.total_ram_gb}GB`
-    : hardware.gpus[0]
-      ? `${hardware.gpus[0].name.replace("NVIDIA GeForce ", "")} (${hardware.primary_vram_gb}GB)`
-      : `${hardware.total_ram_gb}GB System RAM`;
+    : isMobileHw
+      ? `${hardware.cpu_brand} (${hardware.android_lmk_budget_gb ?? (hardware.total_ram_gb * 0.5).toFixed(1)}GB LMK)`
+      : hardware.gpus[0]
+        ? `${hardware.gpus[0].name.replace("NVIDIA GeForce ", "")} (${hardware.primary_vram_gb}GB)`
+        : `${hardware.total_ram_gb}GB System RAM`;
 
-  const onlineEngines = runtimes.filter((r) => r.online).length;
+  const onlineEngines =
+    runtimes.filter((r) => r.online).length + (isMobileHw && mobileEngine?.loaded ? 1 : 0);
 
   return (
     <aside
-      className="w-60 shrink-0 flex flex-col justify-between border-r select-none"
+      className="w-60 shrink-0 h-full flex flex-col justify-between border-r select-none"
       style={{
         backgroundColor: "var(--scylla-sidebar)",
         borderColor: "var(--scylla-border)",
@@ -80,15 +103,24 @@ export function Sidebar() {
                 className="text-[11px] font-mono mt-1 leading-none"
                 style={{ color: "var(--scylla-muted)" }}
               >
-                v0.4-beta · 100% local
+                {isMobileHw ? "Android · on-device" : "v0.4-beta · 100% local"}
               </div>
             </div>
           </div>
+          {onCloseMobile && (
+            <button
+              onClick={onCloseMobile}
+              aria-label="Close navigation menu"
+              className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* Primary New Session CTA */}
         <button
-          onClick={() =>
+          onClick={() => {
             createThread(
               activeNav === "coding" ||
                 activeNav === "agentic" ||
@@ -96,8 +128,9 @@ export function Sidebar() {
                 activeNav === "video"
                 ? activeNav
                 : "chat"
-            )
-          }
+            );
+            onCloseMobile?.();
+          }}
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border transition cursor-pointer"
           style={{
             backgroundColor: "var(--scylla-surface)",
@@ -111,12 +144,15 @@ export function Sidebar() {
 
         {/* Categories Navigation */}
         <nav className="space-y-0.5">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+          {visibleNavItems.map(({ id, label, icon: Icon }) => {
             const active = activeNav === id;
             return (
               <button
                 key={id}
-                onClick={() => setActiveNav(id)}
+                onClick={() => {
+                  setActiveNav(id);
+                  onCloseMobile?.();
+                }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition cursor-pointer"
                 style={{
                   backgroundColor: active ? "var(--scylla-accent-soft)" : "transparent",
@@ -192,7 +228,10 @@ export function Sidebar() {
                 searchHits.map((hit) => (
                   <button
                     key={`${hit.threadId}-${hit.messageId}`}
-                    onClick={() => setActiveThread(hit.threadId)}
+                    onClick={() => {
+                      setActiveThread(hit.threadId);
+                      onCloseMobile?.();
+                    }}
                     className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-white/5 transition cursor-pointer space-y-0.5"
                   >
                     <div className="text-[11px] font-medium truncate">{hit.threadTitle}</div>
@@ -223,7 +262,10 @@ export function Sidebar() {
                     }}
                   >
                     <button
-                      onClick={() => setActiveThread(t.id)}
+                      onClick={() => {
+                        setActiveThread(t.id);
+                        onCloseMobile?.();
+                      }}
                       className="flex-1 min-w-0 text-left px-2.5 py-1.5 text-xs truncate cursor-pointer flex items-center justify-between gap-2"
                       style={{
                         color: isCurrent ? "var(--scylla-text)" : "var(--scylla-muted)",
@@ -254,7 +296,10 @@ export function Sidebar() {
       {/* Bottom Live Hardware Status Pill (Stealth UI Concept 2 signature) */}
       <div className="p-3 border-t" style={{ borderColor: "var(--scylla-border)" }}>
         <button
-          onClick={() => setActiveNav("settings")}
+          onClick={() => {
+            setActiveNav("settings");
+            onCloseMobile?.();
+          }}
           className="w-full text-left rounded-xl p-2.5 border transition cursor-pointer"
           style={{
             backgroundColor: "var(--scylla-surface)",

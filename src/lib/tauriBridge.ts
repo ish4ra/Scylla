@@ -1,6 +1,9 @@
 import type {
   AudioTranscriptionResult,
   ChatMessagePayload,
+  CompanionClientConfig,
+  CompanionHostStatus,
+  CompanionRemoteStatus,
   ConversationSearchHit,
   DetectedRuntime,
   DownloadProgressEvent,
@@ -13,6 +16,7 @@ import type {
   McpServerConfig,
   McpToolCallResult,
   McpToolInfo,
+  NativeMobileEngineStatus,
   OpenAiToolCall,
   PersonaPreset,
   RagIndexResult,
@@ -125,7 +129,63 @@ export const SIMULATION_PROFILES: Record<string, HardwareProfile> = {
     free_disk_gb: 820,
     models_dir: "C:\\Users\\workstation\\.scylla\\models",
   },
+  "android-8gb": {
+    os: "android",
+    arch: "aarch64",
+    cpu_brand: "Snapdragon 8 Gen 2 (ARM64)",
+    physical_cores: 8,
+    logical_cores: 8,
+    total_ram_gb: 8,
+    available_ram_gb: 4.1,
+    gpus: [
+      {
+        name: "Qualcomm Adreno 740 (Android Vulkan)",
+        vendor: "qualcomm",
+        vram_gb: 4.0,
+        is_unified: true,
+        source: "android_vulkan",
+      },
+    ],
+    primary_vram_gb: 4.0,
+    is_apple_silicon: false,
+    unified_memory_gb: 8,
+    recommended_backend: "cpu",
+    free_disk_gb: 42,
+    models_dir: "/data/user/0/dev.ish4ra.scylla/files/models",
+    is_mobile: true,
+    android_lmk_budget_gb: 4.0,
+  },
+  "android-12gb": {
+    os: "android",
+    arch: "aarch64",
+    cpu_brand: "Snapdragon 8 Gen 3 (ARM64)",
+    physical_cores: 8,
+    logical_cores: 8,
+    total_ram_gb: 12,
+    available_ram_gb: 6.8,
+    gpus: [
+      {
+        name: "Qualcomm Adreno 750 (Android Vulkan)",
+        vendor: "qualcomm",
+        vram_gb: 6.48,
+        is_unified: true,
+        source: "android_vulkan",
+      },
+    ],
+    primary_vram_gb: 6.48,
+    is_apple_silicon: false,
+    unified_memory_gb: 12,
+    recommended_backend: "cpu",
+    free_disk_gb: 96,
+    models_dir: "/data/user/0/dev.ish4ra.scylla/files/models",
+    is_mobile: true,
+    android_lmk_budget_gb: 6.48,
+  },
 };
+
+export function isAndroidHardware(hw: HardwareProfile): boolean {
+  return hw.os === "android" || Boolean(hw.is_mobile);
+}
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const mod = await import("@tauri-apps/api/core");
@@ -1223,6 +1283,219 @@ export async function deleteRagSource(sourceId: string): Promise<RagSourceSummar
   const next = loadPreviewRag().filter((r) => r.source.id !== sourceId);
   savePreviewRag(next);
   return next.map((r) => r.source);
+}
+
+// ── Phase 5: Android In-Process Native LLM + Hybrid Desktop Companion ────────
+
+const PREVIEW_COMPANION_KEY = "scylla.companion.preview.v5";
+
+export async function getMobileEngineStatus(): Promise<NativeMobileEngineStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<NativeMobileEngineStatus>("get_mobile_engine_status");
+  }
+  return {
+    supported: false,
+    loaded: false,
+    modelPath: null,
+    modelName: null,
+    mmprojLoaded: false,
+    contextSize: 4096,
+    gpuLayers: 0,
+    backend: "In-Process llama.cpp (ARM64 NEON)",
+    detail: "In-process Android llama.cpp runs natively inside the Scylla ARM64 APK.",
+  };
+}
+
+export async function loadMobileModel(params: {
+  modelPath: string;
+  ctxSize?: number;
+  gpuLayers?: number;
+}): Promise<NativeMobileEngineStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<NativeMobileEngineStatus>("load_mobile_model", {
+      modelPath: params.modelPath,
+      ctxSize: params.ctxSize ?? 4096,
+      gpuLayers: params.gpuLayers ?? 0,
+    });
+  }
+  const name = params.modelPath.split(/[\\/]/).pop() ?? params.modelPath;
+  return {
+    supported: true,
+    loaded: true,
+    modelPath: params.modelPath,
+    modelName: name,
+    mmprojLoaded: name.toLowerCase().includes("vision") || name.toLowerCase().includes("vl"),
+    contextSize: params.ctxSize ?? 4096,
+    gpuLayers: params.gpuLayers ?? 0,
+    backend: "In-Process llama.cpp (Preview)",
+    detail: `Loaded ${name} on-device (preview simulation).`,
+  };
+}
+
+export async function unloadMobileModel(): Promise<NativeMobileEngineStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<NativeMobileEngineStatus>("unload_mobile_model");
+  }
+  return getMobileEngineStatus();
+}
+
+export async function getCompanionHostStatus(): Promise<CompanionHostStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionHostStatus>("get_companion_host_status");
+  }
+  return {
+    running: false,
+    port: 11445,
+    bindAddresses: ["http://192.168.1.50:11445"],
+    pairingToken: "scylla_preview_token_only",
+    pairingUri: null,
+    detail: "Desktop Companion LAN host is OFF (zero LAN exposure until explicitly enabled).",
+  };
+}
+
+export async function startCompanionHost(port?: number): Promise<CompanionHostStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionHostStatus>("start_companion_host", { port: port ?? null });
+  }
+  const p = port ?? 11445;
+  return {
+    running: true,
+    port: p,
+    bindAddresses: [`http://192.168.1.50:${p}`],
+    pairingToken: "scylla_preview_token_only",
+    pairingUri: `scylla://pair?host=http%3A%2F%2F192.168.1.50%3A${p}&token=scylla_preview_token_only`,
+    detail: `Desktop Companion LAN host listening on port ${p} (preview mode).`,
+  };
+}
+
+export async function stopCompanionHost(): Promise<CompanionHostStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionHostStatus>("stop_companion_host");
+  }
+  return getCompanionHostStatus();
+}
+
+export async function rotateCompanionToken(): Promise<CompanionHostStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionHostStatus>("rotate_companion_token");
+  }
+  return getCompanionHostStatus();
+}
+
+export async function getCompanionClientConfig(): Promise<CompanionClientConfig> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionClientConfig>("get_companion_client_config");
+  }
+  try {
+    const raw = localStorage.getItem(PREVIEW_COMPANION_KEY);
+    if (raw) return JSON.parse(raw) as CompanionClientConfig;
+  } catch {
+    // ignore
+  }
+  return { enabled: false, host: "", token: "", autoFallback: true };
+}
+
+export async function saveCompanionClientConfig(
+  config: CompanionClientConfig
+): Promise<CompanionClientConfig> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionClientConfig>("save_companion_client_config", { config });
+  }
+  try {
+    localStorage.setItem(PREVIEW_COMPANION_KEY, JSON.stringify(config));
+  } catch {
+    // ignore
+  }
+  return config;
+}
+
+export async function parseCompanionPairingUri(uri: string): Promise<CompanionClientConfig> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionClientConfig>("parse_companion_pairing_uri", { uri });
+  }
+  const q = uri.split("?")[1] ?? "";
+  const sp = new URLSearchParams(q);
+  const host = sp.get("host") ?? "";
+  const token = sp.get("token") ?? "";
+  if (!host || !token) {
+    throw new Error("Invalid pairing URI. Expected scylla://pair?host=...&token=...");
+  }
+  return { enabled: true, host, token, autoFallback: true };
+}
+
+export async function probeCompanionHost(
+  host: string,
+  token: string
+): Promise<CompanionRemoteStatus> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<CompanionRemoteStatus>("probe_companion_host", { host, token });
+  }
+  return {
+    reachable: false,
+    authenticated: false,
+    version: null,
+    desktopOs: null,
+    desktopGpu: null,
+    loadedLlmModels: [],
+    comfyuiOnline: false,
+    whisperOnline: false,
+    latencyMs: null,
+    detail: "Preview mode — install Scylla Android APK and pair with Desktop over local Wi-Fi.",
+  };
+}
+
+export async function runCompanionMedia(params: {
+  prompt: string;
+  negativePrompt?: string;
+  checkpoint?: string;
+  width: number;
+  height: number;
+  steps: number;
+  seed: number;
+  kind: "image" | "video";
+}): Promise<{
+  kind: string;
+  prompt_id: string;
+  filename: string;
+  data_url: string;
+  elapsed_ms: number;
+}> {
+  if (isTauriDesktop()) {
+    return tauriInvoke("run_companion_media", {
+      request: {
+        comfy_endpoint: null,
+        prompt: params.prompt,
+        negative_prompt: params.negativePrompt,
+        checkpoint: params.checkpoint,
+        width: params.width,
+        height: params.height,
+        steps: params.steps,
+        seed: params.seed,
+        kind: params.kind,
+      },
+    });
+  }
+  throw new Error("COMFYUI_PREVIEW_MODE");
+}
+
+export async function transcribeViaCompanion(params: {
+  audioBase64: string;
+  mimeType: string;
+  filename: string;
+  language?: string;
+}): Promise<AudioTranscriptionResult> {
+  if (isTauriDesktop()) {
+    return tauriInvoke<AudioTranscriptionResult>("transcribe_via_companion", {
+      request: {
+        audioBase64: params.audioBase64,
+        mimeType: params.mimeType,
+        filename: params.filename,
+        whisperEndpoint: null,
+        language: params.language,
+      },
+    });
+  }
+  throw new Error("Desktop Companion audio offload requires native Android build.");
 }
 
 export type { DownloadProgressEvent, SidecarProgressEvent, StreamChunkEvent, UpdateProgressEvent };

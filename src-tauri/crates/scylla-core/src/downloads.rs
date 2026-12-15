@@ -134,6 +134,12 @@ where
         resp.content_length()
     };
 
+    // Guard against filling device storage (critical on Android internal/external app storage)
+    if let Some(remaining_bytes) = resp.content_length() {
+        let free_bytes = crate::hardware::detect_free_disk_bytes(&dir);
+        check_storage_headroom(remaining_bytes, free_bytes)?;
+    }
+
     let mut file = if resumed {
         tokio::fs::OpenOptions::new()
             .create(true)
@@ -184,6 +190,24 @@ where
     })
 }
 
+/// Minimum free space safety margin kept on disk (256 MiB) so Android/Desktop storage never exhausts.
+pub const STORAGE_SAFETY_MARGIN_BYTES: u64 = 256 * 1024 * 1024;
+
+pub fn check_storage_headroom(remaining_bytes: u64, available_bytes: u64) -> Result<(), String> {
+    if available_bytes == 0 || remaining_bytes == 0 {
+        return Ok(());
+    }
+    let needed = remaining_bytes.saturating_add(STORAGE_SAFETY_MARGIN_BYTES);
+    if needed > available_bytes {
+        return Err(format!(
+            "Insufficient storage space: need {:.2} GB (including 256 MB safety buffer), only {:.2} GB free.",
+            needed as f64 / 1_073_741_824.0,
+            available_bytes as f64 / 1_073_741_824.0
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +217,13 @@ mod tests {
         assert!(sanitize_filename("../evil.gguf").is_ok()); // basename only: "evil.gguf"
         assert_eq!(sanitize_filename("../evil.gguf").unwrap(), "evil.gguf");
         assert!(sanitize_filename("").is_err());
+    }
+
+    #[test]
+    fn enforces_storage_headroom_before_download() {
+        let two_gb = 2 * 1024 * 1024 * 1024;
+        let one_gb = 1024 * 1024 * 1024;
+        assert!(check_storage_headroom(two_gb, one_gb).is_err());
+        assert!(check_storage_headroom(one_gb, two_gb).is_ok());
     }
 }

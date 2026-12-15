@@ -48,3 +48,103 @@ jobs:
       - run: npm run build
       - name: Verify Tauri v2 desktop crate compilation
         run: cargo check --manifest-path src-tauri/Cargo.toml
+
+  android-apk-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Android NDK 27 & SDK 36
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${SDK_ROOT}" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018" >/dev/null
+          NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
+          echo "NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
+
+      - name: Cache Rust Android build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-arm64-v1
+
+      - name: Build frontend bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Initialize & configure Tauri v2 Android project
+        shell: bash
+        run: |
+          npx tauri android init --ci --skip-targets-install
+          node scripts/configure-android.mjs
+
+      - name: Build Scylla Android ARM64 APK (In-Process llama.cpp + MTMD Vision)
+        shell: bash
+        env:
+          CMAKE_TOOLCHAIN_FILE: ${{ env.NDK_HOME }}/build/cmake/android.toolchain.cmake
+          ANDROID_ABI: arm64-v8a
+          ANDROID_PLATFORM: android-28
+          CC_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang
+          CXX_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++
+          AR_aarch64_linux_android: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Sign sideload-ready Scylla-Android-arm64.apk & generate SHA256SUMS
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name '*.apk' | head -n 1)"
+          if [ -z "${RAW_APK}" ]; then
+            RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          fi
+          echo "Found built APK: ${RAW_APK}"
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          "${BUILD_TOOLS}/zipalign" -f -v -p 4 "${RAW_APK}" release-assets/aligned.apk >/dev/null
+          keytool -genkeypair -v \
+            -keystore /tmp/scylla-sideload.jks \
+            -storepass scylla-sideload \
+            -keypass scylla-sideload \
+            -alias scylla \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Scylla Sideload, O=ish4ra, C=LK" >/dev/null 2>&1
+          "${BUILD_TOOLS}/apksigner" sign \
+            --ks /tmp/scylla-sideload.jks \
+            --ks-pass pass:scylla-sideload \
+            --key-pass pass:scylla-sideload \
+            --ks-key-alias scylla \
+            --out release-assets/Scylla-Android-arm64.apk \
+            release-assets/aligned.apk
+          rm -f release-assets/aligned.apk /tmp/scylla-sideload.jks
+          "${BUILD_TOOLS}/apksigner" verify --verbose release-assets/Scylla-Android-arm64.apk
+          (cd release-assets && sha256sum Scylla-Android-arm64.apk > SHA256SUMS-android-arm64.txt)
+          ls -lh release-assets
+
+      - name: Upload sideload-ready Android ARM64 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scylla-Android-arm64
+          path: release-assets/*
+          if-no-files-found: error

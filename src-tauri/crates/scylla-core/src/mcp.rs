@@ -52,10 +52,7 @@ pub struct McpToolCallResult {
 }
 
 pub fn mcp_config_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".scylla")
-        .join("mcp_servers.json")
+    crate::hardware::scylla_data_dir().join("mcp_servers.json")
 }
 
 pub fn load_mcp_servers() -> Result<Vec<McpServerConfig>, String> {

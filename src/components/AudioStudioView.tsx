@@ -9,10 +9,13 @@ import {
   Mic,
   Play,
   Send,
+  Smartphone,
   Square,
   Upload,
   Volume2,
+  Wifi,
 } from "lucide-react";
+import { isAndroidHardware } from "../lib/tauriBridge";
 import { readFileAsDataUrl } from "../lib/vision";
 import { useStudioStore } from "../stores/useStudioStore";
 
@@ -37,6 +40,9 @@ const WHISPER_MODELS = [
 
 export function AudioStudioView() {
   const {
+    hardware,
+    companionConfig,
+    companionRemote,
     sidecars,
     sidecarBusy,
     sidecarProgress,
@@ -47,10 +53,20 @@ export function AudioStudioView() {
     launchWhisperServer,
     stopSidecar,
     transcribeAudioBlob,
+    appendLocalTranscript,
     speakLocalText,
     sendTranscriptToChat,
   } = useStudioStore();
 
+  const isAndroid = isAndroidHardware(hardware);
+  const companionWhisperLive =
+    isAndroid &&
+    companionConfig.enabled &&
+    Boolean(
+      companionRemote?.reachable &&
+        companionRemote?.authenticated &&
+        companionRemote?.whisperOnline
+    );
   const whisperSidecar = sidecars.find((s) => s.kind === "whisper_server");
   const whisperBusy = Boolean(sidecarBusy.whisper_server);
   const whisperProg = sidecarProgress.whisper_server;
@@ -75,6 +91,8 @@ export function AudioStudioView() {
   const [ttsEngineLabel, setTtsEngineLabel] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
+  const speechStartMsRef = useRef<number>(0);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -85,6 +103,7 @@ export function AudioStudioView() {
 
   useEffect(() => {
     return () => {
+      speechRecRef.current?.stop();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (timerRef.current) window.clearInterval(timerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -93,6 +112,10 @@ export function AudioStudioView() {
   }, []);
 
   const stopRecording = () => {
+    if (speechRecRef.current) {
+      speechRecRef.current.stop();
+      speechRecRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
@@ -108,6 +131,84 @@ export function AudioStudioView() {
 
   const startRecording = async () => {
     setMicError(null);
+
+    // On Android without LAN Companion Whisper, use native Android WebView offline SpeechRecognition
+    if (isAndroid && !companionWhisperLive) {
+      const SpeechRecCtor =
+        typeof window !== "undefined"
+          ? ((window as unknown as Record<string, unknown>).SpeechRecognition ??
+              (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
+          : null;
+      if (typeof SpeechRecCtor === "function") {
+        try {
+          const rec = new (SpeechRecCtor as new () => {
+            lang: string;
+            continuous: boolean;
+            interimResults: boolean;
+            onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+            onerror: ((ev: { error?: string }) => void) | null;
+            onend: (() => void) | null;
+            start: () => void;
+            stop: () => void;
+          })();
+          rec.lang = language === "auto" ? "en-US" : language;
+          rec.continuous = true;
+          rec.interimResults = false;
+          speechStartMsRef.current = Date.now();
+          let collected = "";
+          rec.onresult = (ev) => {
+            const parts: string[] = [];
+            for (let i = 0; i < ev.results.length; i += 1) {
+              const alt = ev.results[i]?.[0]?.transcript;
+              if (alt) parts.push(alt.trim());
+            }
+            collected = parts.join(" ").trim();
+          };
+          rec.onerror = (ev) => {
+            if (ev.error && ev.error !== "no-speech" && ev.error !== "aborted") {
+              setMicError(`Android speech recognition error: ${ev.error}`);
+            }
+          };
+          rec.onend = () => {
+            speechRecRef.current = null;
+            if (timerRef.current) window.clearInterval(timerRef.current);
+            setRecording(false);
+            setLevels(Array(20).fill(12));
+            if (collected) {
+              appendLocalTranscript({
+                sourceName: `android-ptt-${new Date().toLocaleTimeString()}`,
+                text: collected,
+                language: language === "auto" ? null : language,
+                engine: "android-offline-speech",
+                elapsedMs: Math.max(100, Date.now() - speechStartMsRef.current),
+              });
+            }
+          };
+          speechRecRef.current = rec;
+          setRecordSecs(0);
+          setRecording(true);
+          setLevels(Array.from({ length: 20 }, (_, i) => 28 + ((i * 19) % 45)));
+          timerRef.current = window.setInterval(() => {
+            setRecordSecs((s) => s + 1);
+            setLevels(Array.from({ length: 20 }, () => 18 + Math.round(Math.random() * 64)));
+          }, 400);
+          rec.start();
+          return;
+        } catch (err) {
+          setMicError(
+            err instanceof Error
+              ? err.message
+              : "Android speech recognition could not start. Check microphone permission."
+          );
+          return;
+        }
+      }
+      setMicError(
+        "On-device Android WebView SpeechRecognition is unavailable on this ROM. Enable Desktop Companion Whisper in Settings to offload audio transcription over LAN."
+      );
+      return;
+    }
+
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setMicError("Microphone capture is unavailable in this environment.");
       return;
@@ -269,8 +370,8 @@ export function AudioStudioView() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6">
-      <div className="max-w-4xl mx-auto space-y-6">
+    <div className="h-full overflow-y-auto p-4 md:p-6 scylla-safe-bottom">
+      <div className="max-w-4xl mx-auto space-y-5 md:space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -281,114 +382,156 @@ export function AudioStudioView() {
               </span>
             </div>
             <p className="text-xs mt-1" style={{ color: "var(--scylla-muted)" }}>
-              Push-to-talk dictation &amp; audio file transcription via Scylla&apos;s local Whisper
-              sidecar plus offline native/local TTS voice playback.
+              {isAndroid
+                ? "On-device Android offline speech dictation & native TTS playback, with optional Desktop Companion Whisper offload over local Wi-Fi."
+                : "Push-to-talk dictation & audio file transcription via Scylla's local Whisper sidecar plus offline native/local TTS voice playback."}
             </p>
           </div>
         </div>
 
-        {/* Whisper Sidecar Control Strip */}
-        <section
-          className="rounded-2xl border p-4 space-y-3"
-          style={{
-            backgroundColor: "var(--scylla-surface)",
-            borderColor: "var(--scylla-border)",
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
+        {/* Voice Engine / Whisper Sidecar Control Strip */}
+        {isAndroid ? (
+          <section
+            className="rounded-2xl border p-4 space-y-2"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <AudioLines className="w-4 h-4 text-[#A688F3]" />
-                <span className="text-xs font-semibold">Whisper Speech-to-Text Sidecar</span>
-                <span
-                  className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                    whisperSidecar?.running
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : whisperSidecar?.installed
-                        ? "bg-[#8162E8]/20 text-[#A688F3]"
-                        : "bg-white/5 text-zinc-400"
-                  }`}
-                >
-                  {whisperSidecar?.running
-                    ? `Running · ${whisperSidecar.active_model ?? "ready"}`
-                    : whisperSidecar?.installed
-                      ? "Installed · Standby"
-                      : "Not Installed"}
+                {companionWhisperLive ? (
+                  <Wifi className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Smartphone className="w-4 h-4 text-[#A688F3]" />
+                )}
+                <span className="text-xs font-semibold">
+                  {companionWhisperLive
+                    ? "Desktop Companion Whisper Offload"
+                    : "Android Native Offline Voice Engine"}
                 </span>
               </div>
-              <div className="text-[11px] font-mono" style={{ color: "var(--scylla-muted)" }}>
-                {whisperSidecar?.endpoint ?? "http://127.0.0.1:11441"} ·{" "}
-                {whisperSidecar?.recommended_backend ?? "whisper.cpp / faster-whisper"}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
-                className="bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                  companionWhisperLive
+                    ? "bg-emerald-500/15 text-emerald-400"
+                    : "bg-[#2A89A0]/20 text-[#2A89A0]"
+                }`}
               >
-                {WHISPER_MODELS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-
-              {!whisperSidecar?.installed ? (
-                <button
-                  onClick={() => void provisionSidecar("whisper_server")}
-                  disabled={whisperBusy}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--scylla-accent)",
-                    color: "var(--scylla-accent-text)",
-                  }}
-                >
-                  {whisperBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  Auto-Install Whisper
-                </button>
-              ) : whisperSidecar.running ? (
-                <button
-                  onClick={() => void stopSidecar("whisper_server")}
-                  disabled={whisperBusy}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-rose-500/40 bg-rose-500/15 text-rose-300"
-                >
-                  <Square className="w-3 h-3 fill-current" /> Stop Whisper
-                </button>
-              ) : (
-                <button
-                  onClick={() => void launchWhisperServer(selectedModel)}
-                  disabled={whisperBusy}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                >
-                  {whisperBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Play className="w-3 h-3" />
-                  )}
-                  Start Whisper
-                </button>
-              )}
+                {companionWhisperLive
+                  ? `LAN Whisper · ${companionRemote?.desktopOs ?? "Desktop"}`
+                  : "100% On-Device"}
+              </span>
             </div>
-          </div>
-
-          {whisperBusy && whisperProg && (
-            <div className="space-y-1">
-              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-[#8162E8] transition-all"
-                  style={{ width: `${Math.round(whisperProg.percent ?? 25)}%` }}
-                />
+            <p className="text-[11px]" style={{ color: "var(--scylla-muted)" }}>
+              {companionWhisperLive
+                ? "Audio recordings and uploaded clips are transcribed securely by your paired Scylla Desktop Whisper sidecar over LAN."
+                : "Push-to-talk uses Android's built-in offline speech recognition and native offline TTS voices. Pair Desktop Companion in Settings to transcribe audio files with Whisper."}
+            </p>
+          </section>
+        ) : (
+          <section
+            className="rounded-2xl border p-4 space-y-3"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <AudioLines className="w-4 h-4 text-[#A688F3]" />
+                  <span className="text-xs font-semibold">Whisper Speech-to-Text Sidecar</span>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                      whisperSidecar?.running
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : whisperSidecar?.installed
+                          ? "bg-[#8162E8]/20 text-[#A688F3]"
+                          : "bg-white/5 text-zinc-400"
+                    }`}
+                  >
+                    {whisperSidecar?.running
+                      ? `Running · ${whisperSidecar.active_model ?? "ready"}`
+                      : whisperSidecar?.installed
+                        ? "Installed · Standby"
+                        : "Not Installed"}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono" style={{ color: "var(--scylla-muted)" }}>
+                  {whisperSidecar?.endpoint ?? "http://127.0.0.1:11441"} ·{" "}
+                  {whisperSidecar?.recommended_backend ?? "whisper.cpp / faster-whisper"}
+                </div>
               </div>
-              <div className="text-[11px] font-mono text-[#A688F3]">{whisperProg.detail}</div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className="bg-black/30 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                >
+                  {WHISPER_MODELS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+
+                {!whisperSidecar?.installed ? (
+                  <button
+                    onClick={() => void provisionSidecar("whisper_server")}
+                    disabled={whisperBusy}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--scylla-accent)",
+                      color: "var(--scylla-accent-text)",
+                    }}
+                  >
+                    {whisperBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    Auto-Install Whisper
+                  </button>
+                ) : whisperSidecar.running ? (
+                  <button
+                    onClick={() => void stopSidecar("whisper_server")}
+                    disabled={whisperBusy}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-rose-500/40 bg-rose-500/15 text-rose-300"
+                  >
+                    <Square className="w-3 h-3 fill-current" /> Stop Whisper
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => void launchWhisperServer(selectedModel)}
+                    disabled={whisperBusy}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  >
+                    {whisperBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Play className="w-3 h-3" />
+                    )}
+                    Start Whisper
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-        </section>
+
+            {whisperBusy && whisperProg && (
+              <div className="space-y-1">
+                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[#8162E8] transition-all"
+                    style={{ width: `${Math.round(whisperProg.percent ?? 25)}%` }}
+                  />
+                </div>
+                <div className="text-[11px] font-mono text-[#A688F3]">{whisperProg.detail}</div>
+              </div>
+            )}
+          </section>
+        )}
 
         {(micError || audioError) && (
           <div className="text-xs font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5">

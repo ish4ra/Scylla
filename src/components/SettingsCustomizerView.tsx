@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   BookOpen,
   Check,
+  Copy,
   Cpu,
   Database,
   Download,
@@ -24,12 +25,14 @@ import {
   Search,
   Server,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
+  Wifi,
 } from "lucide-react";
 import { SCYLLA_AURORA_TOKENS, THEME_PRESETS } from "../lib/themes";
-import { isTauriDesktop, SIMULATION_PROFILES } from "../lib/tauriBridge";
+import { isAndroidHardware, isTauriDesktop, SIMULATION_PROFILES } from "../lib/tauriBridge";
 import { useStudioStore } from "../stores/useStudioStore";
 import type { McpTransport, PersonaPreset, ThemePresetId, UpdateChannel } from "../types/scylla";
 import { TelemetryHud } from "./TelemetryHud";
@@ -58,6 +61,14 @@ export function SettingsCustomizerView() {
     sidecarProgress,
     sidecarError,
     installedModels,
+    mobileEngine,
+    mobileEngineBusy,
+    mobileEngineError,
+    companionHost,
+    companionConfig,
+    companionRemote,
+    companionBusy,
+    companionError,
     mcpServers,
     mcpTools,
     mcpBusy,
@@ -80,6 +91,13 @@ export function SettingsCustomizerView() {
     updateError,
     rescanHardware,
     applySimulatedHardware,
+    unloadOnDeviceMobileModel,
+    startDesktopCompanionHost,
+    stopDesktopCompanionHost,
+    rotateDesktopCompanionToken,
+    updateCompanionClientConfig,
+    pairCompanionFromUri,
+    testCompanionConnection,
     provisionSidecar,
     launchComfyUi,
     launchMlxWithModel,
@@ -101,7 +119,13 @@ export function SettingsCustomizerView() {
     relaunchAfterUpdate,
   } = useStudioStore();
 
+  const isMobileHw = isAndroidHardware(hardware);
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
+
+  const [companionHostInput, setCompanionHostInput] = useState(companionConfig.host || "");
+  const [companionTokenInput, setCompanionTokenInput] = useState(companionConfig.token || "");
+  const [companionUriInput, setCompanionUriInput] = useState("");
+  const [copiedPairText, setCopiedPairText] = useState<string | null>(null);
 
   const [mcpName, setMcpName] = useState("");
   const [mcpTransport, setMcpTransport] = useState<McpTransport>("stdio");
@@ -215,46 +239,376 @@ export function SettingsCustomizerView() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-4 md:p-6 scylla-safe-bottom">
       <div className="max-w-4xl mx-auto space-y-6">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">
-            Customize Studio, Sidecars, Updates &amp; MCP
+            {isMobileHw
+              ? "Scylla Android — On-Device AI, Companion & Studio"
+              : "Customize Studio, Sidecars, Companion, Updates & MCP"}
           </h1>
           <p className="text-xs mt-1" style={{ color: "var(--scylla-muted)" }}>
-            Manage zero-setup local runtimes (llama-server, Apple Silicon MLX, ComfyUI, Whisper),
-            configure safe Stable/Beta updates, connect MCP tool servers, and tune Scylla&apos;s
-            Stealth UI theme.
+            {isMobileHw
+              ? "Run 100% offline on-device ARM64 GGUFs, optionally pair Desktop Companion over Wi-Fi/LAN for heavy 14B–24B & ComfyUI offload, and tune Stealth Monochrome."
+              : "Manage zero-setup local runtimes (llama-server, Apple Silicon MLX, ComfyUI, Whisper), pair Scylla Android over authenticated LAN, configure Stable/Beta updates, and tune Stealth UI."}
           </p>
         </div>
 
-        {/* Auto-Managed Zero-Setup Sidecars */}
+        {/* Android In-Process Native LLM Engine Panel (Shown on Android) */}
+        {isMobileHw && (
+          <section
+            className="rounded-2xl border p-4 md:p-5 space-y-3"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Smartphone className="w-4 h-4 text-[#A688F3]" />
+                  In-Process On-Device LLM Engine (ARM64 NEON)
+                </div>
+                <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
+                  Bundled directly inside the APK (SELinux W^X compliant · 100% offline phone CPU/RAM).
+                </p>
+              </div>
+              <span
+                className={`text-[10px] font-mono px-2.5 py-1 rounded-full ${
+                  mobileEngine?.loaded
+                    ? "bg-emerald-500/15 text-emerald-400"
+                    : "bg-white/5 text-zinc-400"
+                }`}
+              >
+                {mobileEngine?.loaded ? "Loaded in RAM" : "Standby"}
+              </span>
+            </div>
+
+            <div
+              className="rounded-xl p-3.5 border text-xs space-y-2"
+              style={{
+                backgroundColor: "var(--scylla-canvas)",
+                borderColor: "var(--scylla-border)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-mono text-[11px] text-zinc-300">
+                  {mobileEngine?.loaded
+                    ? `${mobileEngine.modelName} (${mobileEngine.contextSize} ctx${mobileEngine.mmprojLoaded ? " · Vision mmproj" : ""})`
+                    : "No GGUF loaded yet — open Model Hub and tap Load On-Device."}
+                </span>
+                {mobileEngine?.loaded && (
+                  <button
+                    onClick={() => void unloadOnDeviceMobileModel()}
+                    disabled={mobileEngineBusy}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-mono border border-rose-500/40 bg-rose-500/15 text-rose-300 cursor-pointer"
+                  >
+                    Unload (Free RAM)
+                  </button>
+                )}
+              </div>
+              <div className="text-[11px]" style={{ color: "var(--scylla-muted)" }}>
+                Safe Android LMK Budget:{" "}
+                <span className="text-[#2A89A0] font-mono">
+                  {hardware.android_lmk_budget_gb ?? (hardware.total_ram_gb * 0.5).toFixed(1)} GB
+                </span>{" "}
+                / {hardware.total_ram_gb} GB RAM · Storage free: {hardware.free_disk_gb} GB
+              </div>
+              {mobileEngineError && (
+                <div className="text-[11px] font-mono text-rose-400">{mobileEngineError}</div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Hybrid Desktop Companion Mode (Authenticated LAN Offload — Both Desktop Host & Android Client) */}
         <section
-          className="rounded-2xl border p-5 space-y-4"
+          className="rounded-2xl border p-4 md:p-5 space-y-4"
           style={{
             backgroundColor: "var(--scylla-surface)",
             borderColor: "var(--scylla-border)",
           }}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Server className="w-4 h-4 text-[#A688F3]" />
-                Auto-Managed Sidecar Runtimes
+                <Wifi className="w-4 h-4 text-[#2A89A0]" />
+                {isMobileHw
+                  ? "Desktop Companion Mode (Optional LAN Offload)"
+                  : "Desktop Companion Host (Pair Scylla Android over LAN)"}
               </div>
               <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
-                One-click hardware-targeted provisioning into <code>~/.scylla/runtimes/</code> —
-                zero terminal setup required.
+                {isMobileHw
+                  ? "Connect over home Wi-Fi with explicit Bearer token auth to offload 14B–24B LLMs & ComfyUI to your PC/Mac — automatically falls back to 100% offline on-device phone AI when away."
+                  : "Opt-in authenticated LAN bridge (OFF by default). Lets your Android phone offload heavy 14B–24B LLMs, Whisper STT, and ComfyUI jobs to this machine."}
               </p>
             </div>
-            <button
-              onClick={() => void rescanHardware()}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs border cursor-pointer"
-              style={{ borderColor: "var(--scylla-border)" }}
-            >
-              <RefreshCw className="w-3 h-3" /> Refresh
-            </button>
+            {copiedPairText && (
+              <span className="text-[11px] font-mono text-emerald-400">{copiedPairText}</span>
+            )}
           </div>
+
+          {companionError && (
+            <div className="text-xs font-mono text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+              {companionError}
+            </div>
+          )}
+
+          {!isMobileHw ? (
+            /* Desktop Companion Host Controls */
+            <div
+              className="rounded-xl p-4 border space-y-3"
+              style={{
+                backgroundColor: "var(--scylla-canvas)",
+                borderColor: "var(--scylla-border)",
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold flex items-center gap-2">
+                    <span>LAN Bridge Server</span>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                        companionHost?.running
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-white/5 text-zinc-400"
+                      }`}
+                    >
+                      {companionHost?.running ? `Listening :${companionHost.port}` : "Stopped (Private)"}
+                    </span>
+                  </div>
+                  <div className="text-[11px]" style={{ color: "var(--scylla-muted)" }}>
+                    {companionHost?.detail ?? "Mandatory 256-bit Bearer token auth on all endpoints."}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {companionHost?.running ? (
+                    <button
+                      onClick={() => void stopDesktopCompanionHost()}
+                      disabled={companionBusy}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/40 bg-rose-500/15 text-rose-300 cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Square className="w-3 h-3 fill-current" /> Stop Host
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void startDesktopCompanionHost()}
+                      disabled={companionBusy}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#2A89A0]/50 bg-[#0D4A4B]/40 text-[#2A89A0] cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Play className="w-3 h-3" /> Enable LAN Host
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void rotateDesktopCompanionToken()}
+                    disabled={companionBusy}
+                    title="Generate a fresh pairing token (revokes old paired devices)"
+                    className="px-2.5 py-1.5 rounded-lg text-xs border cursor-pointer inline-flex items-center gap-1"
+                    style={{ borderColor: "var(--scylla-border)", color: "var(--scylla-muted)" }}
+                  >
+                    <RotateCcw className="w-3 h-3" /> Rotate Token
+                  </button>
+                </div>
+              </div>
+
+              {companionHost?.running && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t text-xs" style={{ borderColor: "var(--scylla-border)" }}>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono uppercase" style={{ color: "var(--scylla-muted)" }}>
+                      LAN Address
+                    </div>
+                    <div className="font-mono text-[11px] bg-black/30 px-2.5 py-1.5 rounded-lg border border-white/10 truncate">
+                      {companionHost.bindAddresses[0] ?? `http://127.0.0.1:${companionHost.port}`}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono uppercase" style={{ color: "var(--scylla-muted)" }}>
+                      Pairing Token (Bearer)
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <code className="flex-1 font-mono text-[11px] bg-black/30 px-2.5 py-1.5 rounded-lg border border-white/10 truncate">
+                        {companionHost.pairingToken}
+                      </code>
+                      <button
+                        onClick={() => {
+                          const uri = companionHost.pairingUri ?? companionHost.pairingToken;
+                          void navigator.clipboard?.writeText(uri);
+                          setCopiedPairText("Copied Pairing URI!");
+                          setTimeout(() => setCopiedPairText(null), 2200);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] border border-[#8162E8]/40 bg-[#8162E8]/15 text-[#A688F3] cursor-pointer inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Copy className="w-3 h-3" /> Copy Pair URI
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Android Companion Client Controls */
+            <div
+              className="rounded-xl p-4 border space-y-3"
+              style={{
+                backgroundColor: "var(--scylla-canvas)",
+                borderColor: "var(--scylla-border)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={companionConfig.enabled}
+                    onChange={(e) =>
+                      void updateCompanionClientConfig({
+                        ...companionConfig,
+                        enabled: e.target.checked,
+                        host: companionHostInput || companionConfig.host,
+                        token: companionTokenInput || companionConfig.token,
+                      })
+                    }
+                    className="accent-[#8162E8] w-4 h-4"
+                  />
+                  <span>Enable Desktop Companion Offload (Wi-Fi/LAN)</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: "var(--scylla-muted)" }}>
+                  <input
+                    type="checkbox"
+                    checked={companionConfig.autoFallback}
+                    onChange={(e) =>
+                      void updateCompanionClientConfig({
+                        ...companionConfig,
+                        autoFallback: e.target.checked,
+                      })
+                    }
+                    className="accent-[#2A89A0] w-3.5 h-3.5"
+                  />
+                  <span>Auto-fallback to offline phone AI</span>
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    value={companionUriInput}
+                    onChange={(e) => setCompanionUriInput(e.target.value)}
+                    placeholder="Quick Pair: paste scylla://pair?host=...&token=..."
+                    className="flex-1 bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono outline-none"
+                  />
+                  <button
+                    onClick={() => {
+                      if (!companionUriInput.trim()) return;
+                      void pairCompanionFromUri(companionUriInput.trim()).then(() => {
+                        const cfg = useStudioStore.getState().companionConfig;
+                        setCompanionHostInput(cfg.host);
+                        setCompanionTokenInput(cfg.token);
+                        setCompanionUriInput("");
+                      });
+                    }}
+                    disabled={companionBusy || !companionUriInput.trim()}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#8162E8]/40 bg-[#8162E8]/20 text-[#A688F3] cursor-pointer disabled:opacity-40"
+                  >
+                    Pair URI
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={companionHostInput}
+                    onChange={(e) => setCompanionHostInput(e.target.value)}
+                    placeholder="Desktop LAN IP (e.g. 192.168.1.50:11445)"
+                    className="bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={companionTokenInput}
+                    onChange={(e) => setCompanionTokenInput(e.target.value)}
+                    placeholder="Bearer Pairing Token (scylla_...)"
+                    className="bg-black/30 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() =>
+                      void updateCompanionClientConfig({
+                        enabled: true,
+                        host: companionHostInput,
+                        token: companionTokenInput,
+                        autoFallback: companionConfig.autoFallback,
+                      })
+                    }
+                    disabled={companionBusy}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#2A89A0]/50 bg-[#0D4A4B]/40 text-[#2A89A0] cursor-pointer"
+                  >
+                    Save &amp; Connect
+                  </button>
+                  <button
+                    onClick={() => void testCompanionConnection()}
+                    disabled={companionBusy}
+                    className="px-3 py-1.5 rounded-lg text-xs border cursor-pointer"
+                    style={{ borderColor: "var(--scylla-border)", color: "var(--scylla-text)" }}
+                  >
+                    {companionBusy ? "Testing..." : "Test Connection"}
+                  </button>
+                </div>
+              </div>
+
+              {companionRemote && (
+                <div className="text-[11px] font-mono rounded-lg p-2.5 border border-white/10 bg-black/30 space-y-1">
+                  <div
+                    className={
+                      companionRemote.reachable && companionRemote.authenticated
+                        ? "text-emerald-400"
+                        : "text-amber-300"
+                    }
+                  >
+                    {companionRemote.detail}
+                    {companionRemote.latencyMs !== null ? ` (${companionRemote.latencyMs}ms)` : ""}
+                  </div>
+                  {companionRemote.desktopGpu && (
+                    <div style={{ color: "var(--scylla-muted)" }}>
+                      Desktop: {companionRemote.desktopGpu} ·{" "}
+                      {companionRemote.loadedLlmModels.length} LLM · ComfyUI{" "}
+                      {companionRemote.comfyuiOnline ? "ON" : "OFF"} · Whisper{" "}
+                      {companionRemote.whisperOnline ? "ON" : "OFF"}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Auto-Managed Zero-Setup Sidecars (Desktop Only — Hidden on Android SELinux builds) */}
+        {!isMobileHw && (
+          <section
+            className="rounded-2xl border p-5 space-y-4"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Server className="w-4 h-4 text-[#A688F3]" />
+                  Auto-Managed Sidecar Runtimes
+                </div>
+                <p className="text-xs mt-0.5" style={{ color: "var(--scylla-muted)" }}>
+                  One-click hardware-targeted provisioning into <code>~/.scylla/runtimes/</code> —
+                  zero terminal setup required.
+                </p>
+              </div>
+              <button
+                onClick={() => void rescanHardware()}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs border cursor-pointer"
+                style={{ borderColor: "var(--scylla-border)" }}
+              >
+                <RefreshCw className="w-3 h-3" /> Refresh
+              </button>
+            </div>
 
           {sidecarError && (
             <div className="text-xs font-mono text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
@@ -426,6 +780,7 @@ export function SettingsCustomizerView() {
             })}
           </div>
         </section>
+        )}
 
         {/* True One-Click Tauri v2 In-App Updater & Local SQLite Storage */}
         <section
@@ -1506,7 +1861,9 @@ export function SettingsCustomizerView() {
                   >
                     {prof.is_apple_silicon
                       ? "M1 Mac 16GB"
-                      : `${prof.gpus[0]?.name.replace("NVIDIA GeForce ", "")} + ${prof.total_ram_gb}GB`}
+                      : prof.os === "android"
+                        ? `Android ${prof.total_ram_gb}GB (${prof.android_lmk_budget_gb}GB LMK)`
+                        : `${prof.gpus[0]?.name.replace("NVIDIA GeForce ", "")} + ${prof.total_ram_gb}GB`}
                   </button>
                 ))}
               </div>

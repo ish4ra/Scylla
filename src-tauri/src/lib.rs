@@ -1,11 +1,16 @@
 use scylla_core::{
     agent_tools::{self, FileDiffPreview, SearchMatch, ShellRunResult, WorkspaceEntry},
     audio::{self, AudioTranscriptionRequest, AudioTranscriptionResult, LocalTtsRequest, LocalTtsResult},
+    companion::{
+        self, CompanionClientConfig, CompanionHostManager, CompanionHostStatus,
+        CompanionRemoteStatus,
+    },
     downloads::{self, DownloadResult, LocalModelFile},
     eligibility::{self, EligibilityResult, ModelSpec},
     engine::{self, DetectedRuntime, InferenceRequest, InferenceResponse, StreamCancelRegistry},
     hardware::{self, HardwareProfile, TelemetryMonitor, TelemetrySample},
     mcp::{self, McpServerConfig, McpToolCallResult, McpToolInfo},
+    mobile_engine::{NativeMobileEngine, NativeMobileEngineStatus},
     rag::{self, RagIndexResult, RagSearchHit, RagSourceSummary},
     sidecars::{
         self, MediaGenerationRequest, MediaGenerationResult, SidecarKind, SidecarManager,
@@ -16,15 +21,18 @@ use scylla_core::{
         SessionSnapshot, StoredThread,
     },
     updater::{
-        self, UpdateChannel, UpdateCheckResult, UpdateInstallResult, UpdateProgressEvent,
-        UpdaterConfigInfo,
+        self, UpdateChannel, UpdateCheckResult, UpdateInstallResult, UpdaterConfigInfo,
     },
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use scylla_core::updater::UpdateProgressEvent;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
 use tauri::{Emitter, Manager, RunEvent, State};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri_plugin_updater::UpdaterExt;
 
 #[tauri::command]
@@ -43,9 +51,198 @@ fn evaluate_model_eligibility(hw: HardwareProfile, model: ModelSpec) -> Eligibil
 }
 
 #[tauri::command]
-async fn detect_runtimes() -> Vec<DetectedRuntime> {
-    engine::detect_local_runtimes().await
+async fn detect_runtimes(mobile_engine: State<'_, NativeMobileEngine>) -> Result<Vec<DetectedRuntime>, String> {
+    if cfg!(target_os = "android") {
+        let st = mobile_engine.status();
+        return Ok(vec![DetectedRuntime {
+            id: "scylla-mobile-native".to_string(),
+            name: st.backend.clone(),
+            endpoint: "in-process://llama-cpp".to_string(),
+            kind: "llm".to_string(),
+            online: st.loaded,
+            loaded_models: st.model_name.into_iter().collect(),
+        }]);
+    }
+    Ok(engine::detect_local_runtimes().await)
 }
+
+// ── In-Process Android Native LLM + Vision Engine ───────────────────────────
+
+#[tauri::command]
+fn get_mobile_engine_status(
+    mobile_engine: State<'_, NativeMobileEngine>,
+) -> NativeMobileEngineStatus {
+    mobile_engine.status()
+}
+
+#[tauri::command]
+async fn load_mobile_model(
+    mobile_engine: State<'_, NativeMobileEngine>,
+    model_path: String,
+    ctx_size: Option<u32>,
+    gpu_layers: Option<i32>,
+) -> Result<NativeMobileEngineStatus, String> {
+    mobile_engine
+        .load_model(model_path, ctx_size, gpu_layers)
+        .await
+}
+
+#[tauri::command]
+fn unload_mobile_model(
+    mobile_engine: State<'_, NativeMobileEngine>,
+) -> NativeMobileEngineStatus {
+    mobile_engine.unload_model()
+}
+
+// ── Hybrid Desktop Companion Mode (Authenticated LAN Offload) ───────────────
+
+#[tauri::command]
+async fn get_companion_host_status(
+    host: State<'_, CompanionHostManager>,
+) -> Result<CompanionHostStatus, String> {
+    Ok(host.status().await)
+}
+
+#[tauri::command]
+async fn start_companion_host(
+    host: State<'_, CompanionHostManager>,
+    store: State<'_, ConversationStore>,
+    port: Option<u16>,
+) -> Result<CompanionHostStatus, String> {
+    let saved_token = store.get_setting("companion_host_token")?;
+    let st = host.start(port, saved_token).await?;
+    let _ = store.set_setting("companion_host_token", &st.pairing_token);
+    Ok(st)
+}
+
+#[tauri::command]
+async fn stop_companion_host(
+    host: State<'_, CompanionHostManager>,
+) -> Result<CompanionHostStatus, String> {
+    host.stop().await;
+    Ok(host.status().await)
+}
+
+#[tauri::command]
+async fn rotate_companion_token(
+    host: State<'_, CompanionHostManager>,
+    store: State<'_, ConversationStore>,
+) -> Result<CompanionHostStatus, String> {
+    let st = host.rotate_token().await;
+    let _ = store.set_setting("companion_host_token", &st.pairing_token);
+    Ok(st)
+}
+
+fn load_companion_client_config_inner(store: &ConversationStore) -> CompanionClientConfig {
+    let enabled = store
+        .get_setting("companion_client_enabled")
+        .ok()
+        .flatten()
+        .map(|v| v == "true")
+        .unwrap_or(false);
+    let host = store
+        .get_setting("companion_client_host")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let token = store
+        .get_setting("companion_client_token")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let auto_fallback = store
+        .get_setting("companion_client_auto_fallback")
+        .ok()
+        .flatten()
+        .map(|v| v != "false")
+        .unwrap_or(true);
+    CompanionClientConfig {
+        enabled,
+        host,
+        token,
+        auto_fallback,
+    }
+}
+
+#[tauri::command]
+fn get_companion_client_config(
+    store: State<'_, ConversationStore>,
+) -> Result<CompanionClientConfig, String> {
+    Ok(load_companion_client_config_inner(&store))
+}
+
+#[tauri::command]
+fn save_companion_client_config(
+    store: State<'_, ConversationStore>,
+    config: CompanionClientConfig,
+) -> Result<CompanionClientConfig, String> {
+    let normalized_host = if config.host.trim().is_empty() {
+        String::new()
+    } else {
+        companion::normalize_companion_host(&config.host)?
+    };
+    store.set_setting(
+        "companion_client_enabled",
+        if config.enabled { "true" } else { "false" },
+    )?;
+    store.set_setting("companion_client_host", &normalized_host)?;
+    store.set_setting("companion_client_token", config.token.trim())?;
+    store.set_setting(
+        "companion_client_auto_fallback",
+        if config.auto_fallback { "true" } else { "false" },
+    )?;
+    Ok(CompanionClientConfig {
+        enabled: config.enabled,
+        host: normalized_host,
+        token: config.token.trim().to_string(),
+        auto_fallback: config.auto_fallback,
+    })
+}
+
+#[tauri::command]
+fn parse_companion_pairing_uri(uri: String) -> Result<CompanionClientConfig, String> {
+    let (host, token) = companion::parse_pairing_uri(&uri)?;
+    Ok(CompanionClientConfig {
+        enabled: true,
+        host,
+        token,
+        auto_fallback: true,
+    })
+}
+
+#[tauri::command]
+async fn probe_companion_host(
+    host: String,
+    token: String,
+) -> Result<CompanionRemoteStatus, String> {
+    Ok(companion::probe_companion(&host, &token).await)
+}
+
+#[tauri::command]
+async fn run_companion_media(
+    store: State<'_, ConversationStore>,
+    request: MediaGenerationRequest,
+) -> Result<MediaGenerationResult, String> {
+    let cfg = load_companion_client_config_inner(&store);
+    if !cfg.enabled || cfg.host.trim().is_empty() || cfg.token.trim().is_empty() {
+        return Err("Desktop Companion is not configured or enabled.".to_string());
+    }
+    companion::run_companion_media(&cfg.host, &cfg.token, request).await
+}
+
+#[tauri::command]
+async fn transcribe_via_companion(
+    store: State<'_, ConversationStore>,
+    request: AudioTranscriptionRequest,
+) -> Result<AudioTranscriptionResult, String> {
+    let cfg = load_companion_client_config_inner(&store);
+    if !cfg.enabled || cfg.host.trim().is_empty() || cfg.token.trim().is_empty() {
+        return Err("Desktop Companion is not configured or enabled.".to_string());
+    }
+    companion::transcribe_via_companion(&cfg.host, &cfg.token, request).await
+}
+
+// ── Desktop Sidecar Management (Guarded on Android) ─────────────────────────
 
 #[tauri::command]
 async fn inspect_sidecars(
@@ -156,6 +353,8 @@ async fn run_chat_completion(request: InferenceRequest) -> Result<InferenceRespo
 async fn run_chat_completion_stream(
     app: tauri::AppHandle,
     cancels: State<'_, StreamCancelRegistry>,
+    mobile_engine: State<'_, NativeMobileEngine>,
+    store: State<'_, ConversationStore>,
     request: InferenceRequest,
 ) -> Result<InferenceResponse, String> {
     let req_id = request.request_id.clone().unwrap_or_else(|| {
@@ -172,10 +371,35 @@ async fn run_chat_completion_stream(
     req.request_id = Some(req_id.clone());
 
     let cancel_flag = cancels.register(&req_id).await;
-    let res = engine::run_chat_completion_stream(req, Some(cancel_flag), move |evt| {
-        let _ = app.emit("scylla://chat-stream", &evt);
-    })
-    .await;
+    let res = if req.endpoint == "in-process://llama-cpp" {
+        let app_clone = app.clone();
+        mobile_engine
+            .run_chat_completion_stream(req, Some(cancel_flag), move |evt| {
+                let _ = app_clone.emit("scylla://chat-stream", &evt);
+            })
+            .await
+    } else if req.endpoint.starts_with("companion://") {
+        let cfg = load_companion_client_config_inner(&store);
+        if !cfg.enabled || cfg.host.trim().is_empty() || cfg.token.trim().is_empty() {
+            Err("Desktop Companion is not paired or enabled.".to_string())
+        } else {
+            companion::run_companion_chat_stream(
+                &cfg.host,
+                &cfg.token,
+                req,
+                Some(cancel_flag),
+                move |evt| {
+                    let _ = app.emit("scylla://chat-stream", &evt);
+                },
+            )
+            .await
+        }
+    } else {
+        engine::run_chat_completion_stream(req, Some(cancel_flag), move |evt| {
+            let _ = app.emit("scylla://chat-stream", &evt);
+        })
+        .await
+    };
     cancels.unregister(&req_id).await;
     res
 }
@@ -218,7 +442,7 @@ async fn download_hf_model(
     .await
 }
 
-// ── Persistent SQLite Conversation Storage (~/.scylla/scylla.db) ────────────
+// ── Persistent SQLite Conversation Storage (app_data_dir on Android / ~/.scylla on Desktop) ──
 
 #[tauri::command]
 fn load_session_state(store: State<'_, ConversationStore>) -> Result<SessionSnapshot, String> {
@@ -262,7 +486,7 @@ fn set_app_setting(
     store.set_setting(&key, &value)
 }
 
-// ── Custom Persona / System-Prompt Presets (~/.scylla/scylla.db) ────────────
+// ── Custom Persona / System-Prompt Presets ──────────────────────────────────
 
 #[tauri::command]
 fn list_personas(store: State<'_, ConversationStore>) -> Result<Vec<PersonaPreset>, String> {
@@ -293,7 +517,7 @@ fn delete_persona(
     store.delete_persona(&persona_id)
 }
 
-// ── Local RAG / Document & Codebase Embeddings Index (~/.scylla/scylla.db) ──
+// ── Local RAG / Document & Codebase Embeddings Index ────────────────────────
 
 #[tauri::command]
 fn list_rag_sources(store: State<'_, ConversationStore>) -> Result<Vec<RagSourceSummary>, String> {
@@ -343,7 +567,7 @@ fn delete_rag_source(
     rag::delete_rag_source(&store, &source_id)
 }
 
-// ── Native Channel-Aware Tauri v2 In-App Updater ────────────────────────────
+// ── Native Channel-Aware Tauri v2 In-App Updater (Desktop) ──────────────────
 
 fn read_config_updater_pubkey(app: &tauri::AppHandle) -> Option<String> {
     app.config()
@@ -365,6 +589,13 @@ fn get_updater_config(
         .get_setting("update_channel")?
         .map(|s| UpdateChannel::from_str_lossy(&s))
         .unwrap_or(UpdateChannel::Beta);
+    if cfg!(target_os = "android") {
+        let mut info = updater::get_updater_config_info_with_pubkey(ch, None);
+        info.platform_target = "android-arm64-v8a".to_string();
+        info.in_app_install_ready = false;
+        info.detail = "Android builds update by sideloading the latest signed Scylla-Android-arm64.apk from GitHub Releases.".to_string();
+        return Ok(info);
+    }
     let cfg_pk = read_config_updater_pubkey(&app);
     Ok(updater::get_updater_config_info_with_pubkey(
         ch,
@@ -379,11 +610,7 @@ fn set_update_channel(
     channel: UpdateChannel,
 ) -> Result<UpdaterConfigInfo, String> {
     store.set_setting("update_channel", channel.as_str())?;
-    let cfg_pk = read_config_updater_pubkey(&app);
-    Ok(updater::get_updater_config_info_with_pubkey(
-        channel,
-        cfg_pk.as_deref(),
-    ))
+    get_updater_config(app, store)
 }
 
 #[tauri::command]
@@ -391,6 +618,7 @@ async fn check_app_updates(channel: UpdateChannel) -> Result<UpdateCheckResult, 
     updater::check_for_updates(channel).await
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tauri::command]
 async fn install_app_update(
     app: tauri::AppHandle,
@@ -531,7 +759,6 @@ async fn install_app_update(
         },
     );
 
-    // Gracefully stop running local sidecars so Windows NSIS has zero locked binaries
     sidecars.stop_all().await;
 
     update
@@ -557,6 +784,13 @@ async fn install_app_update(
         needs_relaunch: !cfg!(windows),
         detail: "Verified update installed successfully.".to_string(),
     })
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+async fn install_app_update(channel: UpdateChannel) -> Result<UpdateInstallResult, String> {
+    let _ = channel;
+    Err("One-click desktop in-app installer is unavailable on Android. Download the latest Scylla-Android-arm64.apk from GitHub Releases to update.".to_string())
 }
 
 // ── Workspace Agent Tools ───────────────────────────────────────────────────
@@ -643,30 +877,73 @@ async fn call_mcp_tool(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let conversation_store = ConversationStore::open_default()
-        .or_else(|_| ConversationStore::open_in_memory())
-        .expect("failed initializing Scylla SQLite conversation store");
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_process::init());
 
-    let mut updater_builder = tauri_plugin_updater::Builder::new();
-    if let Some(env_pk) = option_env!("SCYLLA_UPDATER_PUBKEY") {
-        let trimmed = env_pk.trim();
-        if !trimmed.is_empty() {
-            updater_builder = updater_builder.pubkey(trimmed);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let mut updater_builder = tauri_plugin_updater::Builder::new();
+        if let Some(env_pk) = option_env!("SCYLLA_UPDATER_PUBKEY") {
+            let trimmed = env_pk.trim();
+            if !trimmed.is_empty() {
+                updater_builder = updater_builder.pubkey(trimmed);
+            }
         }
+        builder = builder.plugin(updater_builder.build());
     }
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_process::init())
-        .plugin(updater_builder.build())
+    let app = builder
+        .setup(|app| {
+            // On Android, route scylla.db + downloaded .gguf weights into app-private storage
+            #[cfg(target_os = "android")]
+            {
+                if let Ok(app_dir) = app.path().app_data_dir() {
+                    let _ = std::fs::create_dir_all(&app_dir);
+                    hardware::set_app_data_dir(app_dir);
+                }
+            }
+
+            let conversation_store = ConversationStore::open_default()
+                .or_else(|_| ConversationStore::open_in_memory())
+                .expect("failed initializing Scylla SQLite conversation store");
+
+            let saved_companion_token = conversation_store
+                .get_setting("companion_host_token")
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    let tok = companion::generate_pairing_token();
+                    let _ = conversation_store.set_setting("companion_host_token", &tok);
+                    tok
+                });
+
+            app.manage(conversation_store);
+            app.manage(CompanionHostManager::new(saved_companion_token));
+            Ok(())
+        })
         .manage(SidecarManager::new())
+        .manage(NativeMobileEngine::new())
         .manage(StreamCancelRegistry::new())
         .manage(TelemetryMonitor::new())
-        .manage(conversation_store)
         .invoke_handler(tauri::generate_handler![
             scan_hardware,
             sample_hardware_telemetry,
             evaluate_model_eligibility,
             detect_runtimes,
+            get_mobile_engine_status,
+            load_mobile_model,
+            unload_mobile_model,
+            get_companion_host_status,
+            start_companion_host,
+            stop_companion_host,
+            rotate_companion_token,
+            get_companion_client_config,
+            save_companion_client_config,
+            parse_companion_pairing_uri,
+            probe_companion_host,
+            run_companion_media,
+            transcribe_via_companion,
             inspect_sidecars,
             provision_sidecar,
             start_llama_server,
@@ -721,8 +998,10 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             let mgr = app_handle.state::<SidecarManager>().inner().clone();
+            let comp = app_handle.state::<CompanionHostManager>().inner().clone();
             tauri::async_runtime::block_on(async move {
                 mgr.stop_all().await;
+                comp.stop().await;
             });
         }
     });

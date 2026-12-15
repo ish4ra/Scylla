@@ -73,6 +73,74 @@ fn evaluate_llm_model(hw: &HardwareProfile, model: &ModelSpec) -> EligibilityRes
 
     let usable_ram = (hw.total_ram_gb * 0.78).max(hw.available_ram_gb);
 
+    // 0. Android Low Memory Killer (LMK) safe on-device path (45%-55% RAM cap)
+    if hw.os == "android" || hw.is_mobile {
+        let mobile_ctx = (model.context_length.unwrap_or(4096).min(4096)) as f64;
+        let mobile_kv_gb = ((mobile_ctx / 4096.0) * (params_b * 0.045)).clamp(0.20, 1.4);
+        let mobile_overhead_gb = 0.45;
+        let mobile_required_gb = round2(model.size_gb + mobile_kv_gb + mobile_overhead_gb);
+        let lmk_budget = hw
+            .android_lmk_budget_gb
+            .unwrap_or_else(|| crate::hardware::compute_android_lmk_budget_gb(hw.total_ram_gb, hw.available_ram_gb));
+
+        let use_vulkan = hw.recommended_backend == ComputeBackend::Vulkan;
+        let base_speed = if use_vulkan { 26.0 } else { 19.0 };
+        let core_bonus = (hw.physical_cores.min(8) as f64) * 0.55;
+        let tps = round1(((base_speed + core_bonus) / model.size_gb.max(0.85)).clamp(3.2, 42.0));
+        let exec_mode = if use_vulkan {
+            ExecutionMode::UnifiedMemory
+        } else {
+            ExecutionMode::CpuOnly
+        };
+
+        if mobile_required_gb <= lmk_budget * 0.80 {
+            return EligibilityResult {
+                tier: EligibilityTier::Smooth,
+                execution_mode: exec_mode,
+                required_memory_gb: mobile_required_gb,
+                estimated_speed_label: format!("~{} tok/s (on-device)", tps),
+                estimated_tps: Some(tps),
+                recommended_gpu_layers: if use_vulkan { -1 } else { 0 },
+                recommended_quant: "Q4_K_M".to_string(),
+                summary: format!(
+                    "LMK-safe on-device fit ({:.1} GB needed / {:.1} GB safe Android budget on {:.0} GB RAM).",
+                    mobile_required_gb, lmk_budget, hw.total_ram_gb
+                ),
+            };
+        }
+
+        if mobile_required_gb <= lmk_budget {
+            let tight_tps = round1((tps * 0.82).clamp(2.8, 22.0));
+            return EligibilityResult {
+                tier: EligibilityTier::Shape,
+                execution_mode: exec_mode,
+                required_memory_gb: mobile_required_gb,
+                estimated_speed_label: format!("~{} tok/s (mobile tight)", tight_tps),
+                estimated_tps: Some(tight_tps),
+                recommended_gpu_layers: if use_vulkan { 16 } else { 0 },
+                recommended_quant: "Q4_K_M".to_string(),
+                summary: format!(
+                    "Fits within Android LMK headroom ({:.1} GB / {:.1} GB budget). Close heavy background apps while running.",
+                    mobile_required_gb, lmk_budget
+                ),
+            };
+        }
+
+        return EligibilityResult {
+            tier: EligibilityTier::TooHeavy,
+            execution_mode: ExecutionMode::Insufficient,
+            required_memory_gb: mobile_required_gb,
+            estimated_speed_label: "Desktop Companion / Too heavy".to_string(),
+            estimated_tps: None,
+            recommended_gpu_layers: 0,
+            recommended_quant: "Q4_K_M (1B-4B) or LAN Companion".to_string(),
+            summary: format!(
+                "Needs ~{:.1} GB, exceeding safe Android LMK cap ({:.1} GB of {:.0} GB RAM) to prevent OS OOM kills. Use Desktop Companion over LAN or pick a smaller GGUF.",
+                mobile_required_gb, lmk_budget, hw.total_ram_gb
+            ),
+        };
+    }
+
     // 1. Apple Silicon Unified Memory path (Metal / MLX)
     if hw.is_apple_silicon {
         let unified_budget = hw.unified_memory_gb.unwrap_or(hw.total_ram_gb) * 0.74;
@@ -224,6 +292,20 @@ fn evaluate_llm_model(hw: &HardwareProfile, model: &ModelSpec) -> EligibilityRes
 fn evaluate_media_model(hw: &HardwareProfile, model: &ModelSpec) -> EligibilityResult {
     let min_vram = model.min_vram_gb.unwrap_or((model.size_gb * 0.85).max(4.0));
     let comfort_vram = model.comfort_vram_gb.unwrap_or(model.size_gb + 2.0);
+
+    if hw.os == "android" || hw.is_mobile {
+        return EligibilityResult {
+            tier: EligibilityTier::TooHeavy,
+            execution_mode: ExecutionMode::Insufficient,
+            required_memory_gb: round2(min_vram),
+            estimated_speed_label: "Desktop Companion LAN".to_string(),
+            estimated_tps: None,
+            recommended_gpu_layers: 0,
+            recommended_quant: "Offload to PC/Mac ComfyUI".to_string(),
+            summary: "Diffusion image/video generation is desktop-only. Pair Desktop Companion in Settings to offload ComfyUI jobs over Wi-Fi/LAN.".to_string(),
+        };
+    }
+
     let effective_vram = if hw.is_apple_silicon {
         hw.unified_memory_gb.unwrap_or(hw.total_ram_gb) * 0.72
     } else {
@@ -318,7 +400,7 @@ fn round2(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hardware::{DetectedGpu, GpuVendor};
+    use crate::hardware::{compute_android_lmk_budget_gb, DetectedGpu, GpuVendor};
 
     fn win_1650s_32gb() -> HardwareProfile {
         HardwareProfile {
@@ -342,6 +424,8 @@ mod tests {
             recommended_backend: ComputeBackend::Cuda,
             free_disk_gb: 200.0,
             models_dir: "C:\\Users\\user\\.scylla\\models".into(),
+            is_mobile: false,
+            android_lmk_budget_gb: None,
         }
     }
 
@@ -367,6 +451,36 @@ mod tests {
             recommended_backend: ComputeBackend::MetalMlx,
             free_disk_gb: 150.0,
             models_dir: "/Users/user/.scylla/models".into(),
+            is_mobile: false,
+            android_lmk_budget_gb: None,
+        }
+    }
+
+    fn android_phone(total_ram_gb: f64, avail_ram_gb: f64) -> HardwareProfile {
+        let lmk = compute_android_lmk_budget_gb(total_ram_gb, avail_ram_gb);
+        HardwareProfile {
+            os: "android".into(),
+            arch: "aarch64".into(),
+            cpu_brand: "Snapdragon 8 Gen 3".into(),
+            physical_cores: 8,
+            logical_cores: 8,
+            total_ram_gb,
+            available_ram_gb: avail_ram_gb,
+            gpus: vec![DetectedGpu {
+                name: "Qualcomm Adreno GPU (Snapdragon 8 Gen 3)".into(),
+                vendor: GpuVendor::Qualcomm,
+                vram_gb: lmk,
+                is_unified: true,
+                source: "android_vulkan".into(),
+            }],
+            primary_vram_gb: lmk,
+            is_apple_silicon: false,
+            unified_memory_gb: Some(total_ram_gb),
+            recommended_backend: ComputeBackend::Cpu,
+            free_disk_gb: 48.0,
+            models_dir: "/data/user/0/dev.ish4ra.scylla/files/models".into(),
+            is_mobile: true,
+            android_lmk_budget_gb: Some(lmk),
         }
     }
 
@@ -457,5 +571,83 @@ mod tests {
         };
         let res = evaluate_eligibility(&hw, &model);
         assert_eq!(res.tier, EligibilityTier::Shape);
+    }
+
+    #[test]
+    fn android_8gb_safely_runs_1_7b_smooth_4b_shape_and_blocks_8b_lmk() {
+        let hw = android_phone(8.0, 4.1);
+        let qwen_1_7b = ModelSpec {
+            id: "qwen3-1.7b".into(),
+            name: "Qwen3 1.7B".into(),
+            category: ModelCategory::Chat,
+            size_gb: 1.1,
+            params_b: Some(1.7),
+            context_length: Some(8192),
+            min_vram_gb: None,
+            comfort_vram_gb: None,
+        };
+        let qwen_4b = ModelSpec {
+            id: "qwen3-4b".into(),
+            name: "Qwen3 4B".into(),
+            category: ModelCategory::Chat,
+            size_gb: 2.5,
+            params_b: Some(4.0),
+            context_length: Some(16384),
+            min_vram_gb: None,
+            comfort_vram_gb: None,
+        };
+        let hermes_8b = ModelSpec {
+            id: "hermes-8b".into(),
+            name: "Hermes 3 8B".into(),
+            category: ModelCategory::Chat,
+            size_gb: 4.9,
+            params_b: Some(8.0),
+            context_length: Some(16384),
+            min_vram_gb: None,
+            comfort_vram_gb: None,
+        };
+
+        assert_eq!(evaluate_eligibility(&hw, &qwen_1_7b).tier, EligibilityTier::Smooth);
+        assert_eq!(evaluate_eligibility(&hw, &qwen_4b).tier, EligibilityTier::Smooth);
+        assert_eq!(evaluate_eligibility(&hw, &hermes_8b).tier, EligibilityTier::TooHeavy);
+    }
+
+    #[test]
+    fn android_12gb_allows_8b_shape_and_blocks_14b_and_media() {
+        let hw = android_phone(12.0, 6.8);
+        let hermes_8b = ModelSpec {
+            id: "hermes-8b".into(),
+            name: "Hermes 3 8B".into(),
+            category: ModelCategory::Chat,
+            size_gb: 4.9,
+            params_b: Some(8.0),
+            context_length: Some(16384),
+            min_vram_gb: None,
+            comfort_vram_gb: None,
+        };
+        let coder_14b = ModelSpec {
+            id: "coder-14b".into(),
+            name: "Qwen 2.5 Coder 14B".into(),
+            category: ModelCategory::Coding,
+            size_gb: 9.0,
+            params_b: Some(14.0),
+            context_length: Some(32768),
+            min_vram_gb: None,
+            comfort_vram_gb: None,
+        };
+        let sdxl = ModelSpec {
+            id: "juggernaut-xl".into(),
+            name: "Juggernaut XL".into(),
+            category: ModelCategory::Image,
+            size_gb: 6.6,
+            params_b: None,
+            context_length: None,
+            min_vram_gb: Some(6.0),
+            comfort_vram_gb: Some(8.0),
+        };
+
+        assert_eq!(evaluate_eligibility(&hw, &hermes_8b).tier, EligibilityTier::Shape);
+        assert_eq!(evaluate_eligibility(&hw, &coder_14b).tier, EligibilityTier::TooHeavy);
+        assert_eq!(evaluate_eligibility(&hw, &sdxl).tier, EligibilityTier::TooHeavy);
     }
 }

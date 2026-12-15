@@ -278,40 +278,52 @@ pub async fn run_workspace_command(
     workspace_root: &str,
     command: &str,
 ) -> Result<ShellRunResult, String> {
-    let root = expand_tilde(workspace_root)
-        .canonicalize()
-        .map_err(|e| format!("Invalid workspace root: {}", e))?;
+    #[cfg(target_os = "android")]
+    {
+        let _ = (workspace_root, command);
+        return Err(
+            "Local shell execution is disabled on Android. Connect to Desktop Companion over LAN to run coding agent shell commands."
+                .to_string(),
+        );
+    }
 
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-Command", command]);
-        c
-    } else {
-        let mut c = Command::new("sh");
-        c.args(["-lc", command]);
-        c
-    };
-    cmd.current_dir(&root);
+    #[cfg(not(target_os = "android"))]
+    {
+        let root = expand_tilde(workspace_root)
+            .canonicalize()
+            .map_err(|e| format!("Invalid workspace root: {}", e))?;
 
-    let fut = cmd.output();
-    match tokio::time::timeout(Duration::from_secs(60), fut).await {
-        Ok(Ok(output)) => {
-            let stdout = truncate_output(&String::from_utf8_lossy(&output.stdout), 16_000);
-            let stderr = truncate_output(&String::from_utf8_lossy(&output.stderr), 8_000);
-            Ok(ShellRunResult {
-                exit_code: output.status.code().unwrap_or(-1),
-                stdout,
-                stderr,
-                timed_out: false,
-            })
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-Command", command]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-lc", command]);
+            c
+        };
+        cmd.current_dir(&root);
+
+        let fut = cmd.output();
+        match tokio::time::timeout(Duration::from_secs(60), fut).await {
+            Ok(Ok(output)) => {
+                let stdout = truncate_output(&String::from_utf8_lossy(&output.stdout), 16_000);
+                let stderr = truncate_output(&String::from_utf8_lossy(&output.stderr), 8_000);
+                Ok(ShellRunResult {
+                    exit_code: output.status.code().unwrap_or(-1),
+                    stdout,
+                    stderr,
+                    timed_out: false,
+                })
+            }
+            Ok(Err(e)) => Err(format!("Failed spawning shell command: {}", e)),
+            Err(_) => Ok(ShellRunResult {
+                exit_code: 124,
+                stdout: String::new(),
+                stderr: "Command timed out after 60s".to_string(),
+                timed_out: true,
+            }),
         }
-        Ok(Err(e)) => Err(format!("Failed spawning shell command: {}", e)),
-        Err(_) => Ok(ShellRunResult {
-            exit_code: 124,
-            stdout: String::new(),
-            stderr: "Command timed out after 60s".to_string(),
-            timed_out: true,
-        }),
     }
 }
 

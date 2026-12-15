@@ -9,10 +9,12 @@ import {
   RefreshCw,
   Search,
   Server,
+  Smartphone,
   Sparkles,
 } from "lucide-react";
 import { CURATED_MODELS } from "../lib/catalog";
 import { evaluateEligibility, tierRank } from "../lib/eligibility";
+import { isAndroidHardware } from "../lib/tauriBridge";
 import { useStudioStore } from "../stores/useStudioStore";
 import type { EligibilityTier, ModelCategory } from "../types/scylla";
 
@@ -34,6 +36,9 @@ export function ModelHubView() {
     downloadingIds,
     downloadProgress,
     sidecarBusy,
+    mobileEngine,
+    mobileEngineBusy,
+    mobileEngineError,
     hfResults,
     hfSearching,
     hfError,
@@ -41,12 +46,16 @@ export function ModelHubView() {
     clearHfResults,
     downloadModel,
     launchLlamaWithModel,
+    loadOnDeviceMobileModel,
     selectModelForActiveSession,
     rescanHardware,
   } = useStudioStore();
 
+  const isMobileHw = isAndroidHardware(hardware);
+
   const [query, setQuery] = useState("");
   const [bestForDevice, setBestForDevice] = useState(true);
+  const [mobileOnly, setMobileOnly] = useState(false);
   const [uncensoredOnly, setUncensoredOnly] = useState(false);
   const [tierFilter, setTierFilter] = useState<"all" | "smooth" | "runnable">("all");
   const [category, setCategory] = useState<ModelCategory | "all">("all");
@@ -70,6 +79,7 @@ export function ModelHubView() {
       }))
       .filter(({ model, eligibility }) => {
         if (uncensoredOnly && !model.uncensored) return false;
+        if (mobileOnly && !model.mobileRecommended && !model.tags.includes("mobile")) return false;
         if (
           category !== "all" &&
           model.category !== category &&
@@ -101,7 +111,16 @@ export function ModelHubView() {
     });
 
     return list;
-  }, [combinedPool, hardware, uncensoredOnly, category, tierFilter, bestForDevice, query]);
+  }, [
+    combinedPool,
+    hardware,
+    uncensoredOnly,
+    mobileOnly,
+    category,
+    tierFilter,
+    bestForDevice,
+    query,
+  ]);
 
   const smoothCount = scoredModels.filter((x) => x.eligibility.tier === "smooth").length;
   const shapeCount = scoredModels.filter((x) => x.eligibility.tier === "shape").length;
@@ -114,11 +133,11 @@ export function ModelHubView() {
     <div className="h-full flex flex-col overflow-hidden">
       {/* Header */}
       <header
-        className="px-6 py-4 border-b flex flex-wrap items-center justify-between gap-4"
+        className="px-4 md:px-6 py-3.5 md:py-4 border-b flex flex-wrap items-center justify-between gap-3 md:gap-4"
         style={{ borderColor: "var(--scylla-border)" }}
       >
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-lg font-semibold tracking-tight">Model Hub</h1>
             <span
               className="text-[11px] px-2 py-0.5 rounded-md border font-mono"
@@ -128,7 +147,7 @@ export function ModelHubView() {
                 color: "var(--scylla-muted)",
               }}
             >
-              Curated + Live HuggingFace FOSS
+              {isMobileHw ? "Mobile GGUF + Live HF" : "Curated + Live HuggingFace FOSS"}
             </span>
           </div>
           <p className="text-xs mt-1" style={{ color: "var(--scylla-muted)" }}>
@@ -136,10 +155,16 @@ export function ModelHubView() {
             <span className="font-medium text-white/90">
               {hardware.gpus[0]?.name ?? hardware.cpu_brand}
             </span>{" "}
-            · {hardware.primary_vram_gb} GB VRAM / {hardware.total_ram_gb} GB RAM ·{" "}
-            <span className="text-emerald-400">{smoothCount} Smooth</span> ·{" "}
+            ·{" "}
+            {isMobileHw
+              ? `${hardware.android_lmk_budget_gb ?? (hardware.total_ram_gb * 0.5).toFixed(1)} GB LMK safe / ${hardware.total_ram_gb} GB RAM`
+              : `${hardware.primary_vram_gb} GB VRAM / ${hardware.total_ram_gb} GB RAM`}{" "}
+            · <span className="text-emerald-400">{smoothCount} Smooth</span> ·{" "}
             <span className="text-amber-400">{shapeCount} Shape</span>
           </p>
+          {mobileEngineError && (
+            <div className="text-[11px] font-mono text-rose-400 mt-1">{mobileEngineError}</div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -160,7 +185,7 @@ export function ModelHubView() {
 
       {/* Search + Smart Hardware Filters */}
       <div
-        className="px-6 py-3.5 border-b space-y-3"
+        className="px-4 md:px-6 py-3 md:py-3.5 border-b space-y-3"
         style={{ borderColor: "var(--scylla-border)" }}
       >
         <div className="flex gap-2">
@@ -178,7 +203,7 @@ export function ModelHubView() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleHfSearch();
               }}
-              placeholder="Search any FOSS or uncensored model on HuggingFace (e.g. abliterated, qwen3, flux, wan2, hermes)..."
+              placeholder="Search any FOSS or uncensored model on HuggingFace (e.g. abliterated, qwen3, gemma3, phi-4)..."
               className="w-full bg-transparent text-sm outline-none placeholder:text-zinc-500"
             />
             {hfResults.length > 0 && (
@@ -194,7 +219,7 @@ export function ModelHubView() {
           <button
             onClick={handleHfSearch}
             disabled={hfSearching}
-            className="px-4 py-2 rounded-xl text-xs font-medium transition cursor-pointer inline-flex items-center gap-2 shrink-0"
+            className="px-3 md:px-4 py-2 rounded-xl text-xs font-medium transition cursor-pointer inline-flex items-center gap-2 shrink-0"
             style={{
               backgroundColor: "var(--scylla-accent)",
               color: "var(--scylla-accent-text)",
@@ -205,7 +230,8 @@ export function ModelHubView() {
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            Search HuggingFace
+            <span className="hidden sm:inline">Search HuggingFace</span>
+            <span className="sm:hidden">Search</span>
           </button>
         </div>
 
@@ -216,6 +242,12 @@ export function ModelHubView() {
             onClick={() => setBestForDevice((v) => !v)}
             icon={<Cpu className="w-3.5 h-3.5" />}
             label="Best for My Device"
+          />
+          <FilterPill
+            active={mobileOnly}
+            onClick={() => setMobileOnly((v) => !v)}
+            icon={<Smartphone className="w-3.5 h-3.5 text-[#2A89A0]" />}
+            label="Mobile-First"
           />
           <FilterPill
             active={uncensoredOnly}
@@ -403,13 +435,41 @@ export function ModelHubView() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           {isGguf && (
                             <button
-                              onClick={() => void launchLlamaWithModel(model)}
-                              disabled={Boolean(sidecarBusy.llama_server)}
-                              title="Start Scylla llama-server with this model and auto -ngl offload"
+                              onClick={() =>
+                                isMobileHw
+                                  ? void loadOnDeviceMobileModel(model)
+                                  : void launchLlamaWithModel(model)
+                              }
+                              disabled={
+                                isMobileHw
+                                  ? mobileEngineBusy
+                                  : Boolean(sidecarBusy.llama_server)
+                              }
+                              title={
+                                isMobileHw
+                                  ? "Load GGUF into Scylla's in-process Android ARM64 llama.cpp engine (100% offline)"
+                                  : "Start Scylla llama-server with this model and auto -ngl offload"
+                              }
                               className="px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer border border-[#8162E8]/40 bg-[#8162E8]/15 text-[#A688F3] hover:bg-[#8162E8]/25 transition disabled:opacity-50"
                             >
-                              <Server className="w-3 h-3" />
-                              Load
+                              {isMobileHw &&
+                              mobileEngine?.loaded &&
+                              mobileEngine.modelName === model.filename ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  Loaded
+                                </>
+                              ) : isMobileHw ? (
+                                <>
+                                  <Smartphone className="w-3 h-3" />
+                                  {mobileEngineBusy ? "Loading..." : "Load On-Device"}
+                                </>
+                              ) : (
+                                <>
+                                  <Server className="w-3 h-3" />
+                                  Load
+                                </>
+                              )}
                             </button>
                           )}
                           <button

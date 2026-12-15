@@ -49,4 +49,20 @@ describe("Scylla Hardware Eligibility Engine", () => {
     expect(detectCategory("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF")).toBe("coding");
     expect(detectCategory("Wan-AI/Wan2.1-T2V-1.3B", "text-to-video")).toBe("video");
   });
+
+  it("enforces conservative LMK RAM budgets on 8 GB and 12 GB Android devices", () => {
+    const android8 = SIMULATION_PROFILES["android-8gb"];
+    const android12 = SIMULATION_PROFILES["android-12gb"];
+    const qwen17b = CURATED_MODELS.find((m) => m.id === "qwen3-1.7b-mobile")!;
+    const qwen4b = CURATED_MODELS.find((m) => m.id === "qwen3-4b-abliterated")!;
+    const hermes8b = CURATED_MODELS.find((m) => m.id === "hermes-3-llama-3.1-8b")!;
+    const sdxl = CURATED_MODELS.find((m) => m.id === "juggernaut-xl-v9")!;
+
+    expect(evaluateEligibility(android8, qwen17b).tier).toBe("smooth");
+    expect(evaluateEligibility(android8, qwen4b).tier).toBe("smooth");
+    expect(evaluateEligibility(android8, hermes8b).tier).toBe("too_heavy");
+    expect(evaluateEligibility(android8, sdxl).tier).toBe("too_heavy");
+
+    expect(evaluateEligibility(android12, hermes8b).tier).toBe("shape");
+  });
 });

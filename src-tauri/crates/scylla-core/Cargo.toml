@@ -6,11 +6,16 @@ authors = ["Ishara Lakshan <ishara@tuta.io>"]
 license = "MIT"
 edition = "2021"
 
+[features]
+default = []
+android-native-llm = ["dep:llama-cpp-2"]
+android-vulkan = ["android-native-llm", "llama-cpp-2/vulkan"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "sync", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "rustls-tls"] }
 futures-util = "0.3"
 dirs = "6"
@@ -22,3 +27,4 @@ similar = "2"
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["android-static-stdcxx", "mtmd"], optional = true }

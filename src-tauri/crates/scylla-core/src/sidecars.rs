@@ -102,10 +102,7 @@ pub struct SidecarManager {
 }
 
 pub fn default_runtimes_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".scylla")
-        .join("runtimes")
+    crate::hardware::scylla_data_dir().join("runtimes")
 }
 
 pub fn llama_runtime_dir() -> PathBuf {
@@ -593,8 +590,69 @@ impl SidecarManager {
         Self::default()
     }
 
-    /// Inspect installation and live running status of all three auto-managed sidecars.
+    /// Inspect installation and live running status of all auto-managed sidecars.
     pub async fn inspect_sidecars(&self, hw: &HardwareProfile) -> Vec<SidecarStatus> {
+        if cfg!(target_os = "android") || hw.os == "android" {
+            return vec![
+                SidecarStatus {
+                    kind: SidecarKind::LlamaServer,
+                    name: "In-Process Native LLM Engine (ARM64 NEON)".to_string(),
+                    supported: false,
+                    installed: true,
+                    running: false,
+                    version: Some("in-process-ggml".to_string()),
+                    binary_path: None,
+                    endpoint: "in-process://llama-cpp".to_string(),
+                    pid: None,
+                    active_model: None,
+                    recommended_backend: format!("{:?}", hw.recommended_backend),
+                    detail: "Android bundles llama.cpp in-process inside the APK (SELinux W^X compliant; zero external binary execution).".to_string(),
+                },
+                SidecarStatus {
+                    kind: SidecarKind::MlxServer,
+                    name: "Apple Silicon MLX Runtime (mlx-lm)".to_string(),
+                    supported: false,
+                    installed: false,
+                    running: false,
+                    version: None,
+                    binary_path: None,
+                    endpoint: format!("http://127.0.0.1:{}", DEFAULT_MLX_PORT),
+                    pid: None,
+                    active_model: None,
+                    recommended_backend: "macOS Apple Silicon Only".to_string(),
+                    detail: "Desktop macOS Apple Silicon only. Pair Desktop Companion to offload to a Mac on LAN.".to_string(),
+                },
+                SidecarStatus {
+                    kind: SidecarKind::ComfyUi,
+                    name: "ComfyUI Headless Media Sidecar".to_string(),
+                    supported: false,
+                    installed: false,
+                    running: false,
+                    version: None,
+                    binary_path: None,
+                    endpoint: format!("http://127.0.0.1:{}", DEFAULT_COMFY_PORT),
+                    pid: None,
+                    active_model: None,
+                    recommended_backend: "Desktop Companion LAN Offload".to_string(),
+                    detail: "Unavailable directly on Android. Enable Desktop Companion over LAN to run ComfyUI Image/Video on your PC/Mac.".to_string(),
+                },
+                SidecarStatus {
+                    kind: SidecarKind::WhisperServer,
+                    name: "Local Voice Engine (On-Device Speech / TTS)".to_string(),
+                    supported: false,
+                    installed: true,
+                    running: false,
+                    version: Some("android-native-voice".to_string()),
+                    binary_path: None,
+                    endpoint: "in-process://android-voice".to_string(),
+                    pid: None,
+                    active_model: None,
+                    recommended_backend: "Android Offline Speech + TTS".to_string(),
+                    detail: "Android uses on-device offline speech/TTS or Desktop Companion Whisper offload (no downloaded executables).".to_string(),
+                },
+            ];
+        }
+
         let mut procs = self.processes.lock().await;
         // Reap any exited children so status stays truthful
         let mut dead = Vec::new();
@@ -760,6 +818,13 @@ impl SidecarManager {
     where
         F: FnMut(SidecarProgressEvent),
     {
+        if cfg!(target_os = "android") || hw.os == "android" {
+            return Err(
+                "Android SELinux/W^X forbids executing downloaded binaries at runtime. Scylla Android already bundles its native in-process llama.cpp engine inside the APK — download a GGUF in Model Hub and tap Load On-Device."
+                    .to_string(),
+            );
+        }
+
         match kind {
             SidecarKind::LlamaServer => self.provision_llama_server(hw, &mut on_progress).await?,
             SidecarKind::MlxServer => self.provision_mlx(hw, &mut on_progress).await?,
@@ -1289,6 +1354,12 @@ impl SidecarManager {
         ctx_size: Option<u32>,
         port: Option<u16>,
     ) -> Result<SidecarStatus, String> {
+        if cfg!(target_os = "android") || hw.os == "android" {
+            return Err(
+                "Desktop llama-server sidecar is disabled on Android (SELinux W^X). Use Scylla's built-in in-process native LLM loader."
+                    .to_string(),
+            );
+        }
         let bin = find_llama_server_binary().ok_or_else(|| {
             "llama-server is not installed yet. Click 'Provision Engine' in Settings first."
                 .to_string()
@@ -1431,6 +1502,12 @@ impl SidecarManager {
         hw: &HardwareProfile,
         port: Option<u16>,
     ) -> Result<SidecarStatus, String> {
+        if cfg!(target_os = "android") || hw.os == "android" {
+            return Err(
+                "ComfyUI Python sidecar cannot run directly on Android. Enable Desktop Companion in Settings to offload Image/Video jobs to your Windows/Mac PC over LAN."
+                    .to_string(),
+            );
+        }
         let dir = comfyui_dir();
         let py = venv_python(&dir.join(".venv"));
         let main_py = dir.join("main.py");
@@ -1495,6 +1572,12 @@ impl SidecarManager {
         hw: &HardwareProfile,
         port: Option<u16>,
     ) -> Result<SidecarStatus, String> {
+        if cfg!(target_os = "android") || hw.os == "android" {
+            return Err(
+                "Desktop whisper-server binary is disabled on Android (SELinux W^X). Use on-device offline speech recognition or Desktop Companion Whisper offload."
+                    .to_string(),
+            );
+        }
         self.stop_sidecar(SidecarKind::WhisperServer).await?;
         let port = port.unwrap_or(DEFAULT_WHISPER_PORT);
 
@@ -2001,6 +2084,8 @@ mod tests {
             recommended_backend: backend,
             free_disk_gb: 150.0,
             models_dir: "/tmp/models".into(),
+            is_mobile: os == "android",
+            android_lmk_budget_gb: None,
         }
     }
 

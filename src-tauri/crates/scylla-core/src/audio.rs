@@ -397,7 +397,13 @@ $synth.Dispose()
         None
     }
 
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = (text, voice, rate, tmp_wav);
+        None
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows"), not(target_os = "android")))]
     {
         let wpm = ((165.0 * rate).round() as u32).clamp(80, 320);
         let mut cmd = Command::new("espeak-ng");

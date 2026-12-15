@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import {
   BookOpen,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { CURATED_MODELS } from "../lib/catalog";
 import { evaluateEligibility, rankBestForDevice } from "../lib/eligibility";
+import { isAndroidHardware } from "../lib/tauriBridge";
 import {
   fileToImageAttachment,
   formatBytesCompact,
@@ -39,6 +41,11 @@ export function WorkspaceView() {
     threads,
     activeThreadId,
     hardware,
+    installedModels,
+    mobileEngine,
+    mobileEngineBusy,
+    companionConfig,
+    companionRemote,
     hfResults,
     mcpTools,
     personas,
@@ -55,6 +62,7 @@ export function WorkspaceView() {
     setThreadWorkspacePath,
     setThreadPersona,
     selectModelForActiveSession,
+    loadOnDeviceMobileModel,
     toggleThreadUncensored,
     toggleThreadRag,
     indexActiveWorkspaceRag,
@@ -77,6 +85,7 @@ export function WorkspaceView() {
   const [dragOver, setDragOver] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<ImageAttachment | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   // Export feedback state
   const [exportBanner, setExportBanner] = useState<string | null>(null);
@@ -89,6 +98,12 @@ export function WorkspaceView() {
   const micChunksRef = useRef<Blob[]>([]);
   const micStreamRef = useRef<MediaStream | null>(null);
   const ttsPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
+
+  const isMobileHw = isAndroidHardware(hardware);
+  const companionLive = Boolean(
+    companionConfig.enabled && companionRemote?.reachable && companionRemote?.authenticated
+  );
 
   const thread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
   const activePersona = personas.find((p) => p.id === thread.personaId) ?? null;
@@ -180,15 +195,82 @@ export function WorkspaceView() {
     setTimeout(() => setExportBanner(null), 2500);
   };
 
-  const toggleQuickDictation = async () => {
-    setAttachError(null);
-    if (dictating) {
-      micRecorderRef.current?.stop();
-      micStreamRef.current?.getTracks().forEach((t) => t.stop());
-      micStreamRef.current = null;
-      setDictating(false);
-      return;
+  const stopQuickDictation = () => {
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
     }
+    if (micRecorderRef.current && micRecorderRef.current.state !== "inactive") {
+      micRecorderRef.current.stop();
+    }
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    setDictating(false);
+  };
+
+  const startQuickDictation = async () => {
+    setAttachError(null);
+    if (dictating) return;
+
+    // On Android (when Desktop Companion Whisper isn't active), prefer native Android offline SpeechRecognition
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRecCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (isMobileHw && !companionRemote?.whisperOnline && SpeechRecCtor) {
+      try {
+        const rec = new SpeechRecCtor();
+        rec.lang = "en-US";
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        rec.onresult = (ev) => {
+          const text = ev.results?.[0]?.[0]?.transcript?.trim();
+          if (text) {
+            setPrompt((prev) => (prev ? `${prev.trim()} ${text}` : text));
+          }
+        };
+        rec.onerror = (ev) => {
+          if (ev.error && ev.error !== "aborted") {
+            setAttachError(`Voice input error: ${ev.error}`);
+          }
+          setDictating(false);
+        };
+        rec.onend = () => {
+          speechRecRef.current = null;
+          setDictating(false);
+        };
+        speechRecRef.current = rec;
+        rec.start();
+        setDictating(true);
+        return;
+      } catch {
+        // fall through to MediaRecorder
+      }
+    }
+
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setAttachError("Microphone unavailable in this environment.");
       return;
@@ -227,6 +309,14 @@ export function WorkspaceView() {
       setDictating(true);
     } catch (err) {
       setAttachError(err instanceof Error ? err.message : "Microphone permission denied.");
+    }
+  };
+
+  const toggleQuickDictation = async () => {
+    if (dictating) {
+      stopQuickDictation();
+    } else {
+      await startQuickDictation();
     }
   };
 
@@ -485,63 +575,110 @@ export function WorkspaceView() {
               </button>
 
               {modelPickerOpen && (
-                <div
-                  className="absolute right-0 mt-2 w-80 max-h-80 overflow-y-auto rounded-xl border shadow-2xl p-1.5 z-30"
-                  style={{
-                    backgroundColor: "var(--scylla-surface)",
-                    borderColor: "var(--scylla-border)",
-                  }}
-                >
+                <>
                   <div
-                    className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider"
-                    style={{ color: "var(--scylla-muted)" }}
+                    className="md:hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-xs"
+                    onClick={() => setModelPickerOpen(false)}
+                  />
+                  <div
+                    className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl max-h-[75vh] scylla-safe-bottom md:absolute md:inset-auto md:right-0 md:mt-2 md:w-80 md:max-h-80 md:rounded-xl overflow-y-auto border shadow-2xl p-2 md:p-1.5"
+                    style={{
+                      backgroundColor: "var(--scylla-surface)",
+                      borderColor: "var(--scylla-border)",
+                    }}
                   >
-                    Best {thread.mode} &amp; Vision models for your device
-                  </div>
-                  {categoryModels.map(({ model, eligibility }) => (
-                    <button
-                      key={model.id}
-                      onClick={() => {
-                        selectModelForActiveSession(model);
-                        setModelPickerOpen(false);
-                      }}
-                      className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium truncate flex items-center gap-1.5">
-                          {model.name}
-                          {model.category === "vision" && (
-                            <span className="text-[9px] font-mono px-1 rounded bg-[#2A89A0]/25 text-[#2A89A0]">
-                              VLM
-                            </span>
-                          )}
-                          {model.uncensored && (
-                            <span className="text-[9px] font-mono px-1 rounded bg-[#8162E8]/25 text-[#A688F3]">
-                              UNC
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className="text-[11px] font-mono"
-                          style={{ color: "var(--scylla-muted)" }}
-                        >
-                          {model.quant} · {eligibility.estimated_speed_label}
-                        </div>
-                      </div>
+                    <div className="md:hidden w-10 h-1 rounded-full bg-white/20 mx-auto mb-2" />
+                    <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
                       <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
-                          eligibility.tier === "smooth"
-                            ? "bg-emerald-500/15 text-emerald-400"
-                            : eligibility.tier === "shape"
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-rose-500/15 text-rose-400"
-                        }`}
+                        className="text-[10px] font-mono uppercase tracking-wider"
+                        style={{ color: "var(--scylla-muted)" }}
                       >
-                        {eligibility.tier === "too_heavy" ? "Heavy" : eligibility.tier}
+                        {isMobileHw
+                          ? `On-Device & Companion (${hardware.android_lmk_budget_gb ?? "?"}GB LMK)`
+                          : `Best ${thread.mode} & Vision models for your device`}
                       </span>
-                    </button>
-                  ))}
-                </div>
+                      <button
+                        onClick={() => setModelPickerOpen(false)}
+                        className="md:hidden p-1 rounded text-zinc-400 hover:text-white"
+                        aria-label="Close model sheet"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {categoryModels.map(({ model, eligibility }) => {
+                      const isInstalled = installedModels.some(
+                        (f) => f.filename === model.filename
+                      );
+                      const isLoadedOnPhone =
+                        isMobileHw && mobileEngine?.loaded && mobileEngine.modelName === model.filename;
+                      return (
+                        <div
+                          key={model.id}
+                          className="w-full px-2.5 py-2 rounded-lg hover:bg-white/5 transition flex items-center justify-between gap-2"
+                        >
+                          <button
+                            onClick={() => {
+                              selectModelForActiveSession(model);
+                              setModelPickerOpen(false);
+                            }}
+                            className="flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="text-xs font-medium truncate flex items-center gap-1.5">
+                              {model.name}
+                              {model.category === "vision" && (
+                                <span className="text-[9px] font-mono px-1 rounded bg-[#2A89A0]/25 text-[#2A89A0]">
+                                  VLM
+                                </span>
+                              )}
+                              {model.uncensored && (
+                                <span className="text-[9px] font-mono px-1 rounded bg-[#8162E8]/25 text-[#A688F3]">
+                                  UNC
+                                </span>
+                              )}
+                              {isLoadedOnPhone && (
+                                <span className="text-[9px] font-mono px-1 rounded bg-emerald-500/20 text-emerald-300">
+                                  LOADED
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="text-[11px] font-mono"
+                              style={{ color: "var(--scylla-muted)" }}
+                            >
+                              {model.quant} · {eligibility.estimated_speed_label}
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isMobileHw && isInstalled && !isLoadedOnPhone && (
+                              <button
+                                onClick={() => {
+                                  selectModelForActiveSession(model);
+                                  void loadOnDeviceMobileModel(model);
+                                  setModelPickerOpen(false);
+                                }}
+                                disabled={mobileEngineBusy}
+                                className="text-[10px] font-mono px-2 py-1 rounded bg-[#8162E8]/20 text-[#A688F3] border border-[#8162E8]/40 cursor-pointer"
+                              >
+                                Load
+                              </button>
+                            )}
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                                eligibility.tier === "smooth"
+                                  ? "bg-emerald-500/15 text-emerald-400"
+                                  : eligibility.tier === "shape"
+                                    ? "bg-amber-500/15 text-amber-300"
+                                    : "bg-rose-500/15 text-rose-400"
+                              }`}
+                            >
+                              {eligibility.tier === "too_heavy" ? "Heavy" : eligibility.tier}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -859,7 +996,7 @@ export function WorkspaceView() {
         </div>
 
         {/* Bottom Prompt Composer */}
-        <div className="px-5 pb-5 pt-2">
+        <div className="px-3 pb-3 md:px-5 md:pb-5 pt-2 scylla-safe-bottom">
           <div
             className="max-w-3xl mx-auto rounded-2xl border p-3 space-y-2.5"
             style={{
@@ -897,7 +1034,7 @@ export function WorkspaceView() {
                   />
                 </label>
                 <span className="font-mono text-[11px] ml-auto">
-                  Auto ComfyUI / mflux Sidecar
+                  {isMobileHw ? "Desktop Companion ComfyUI" : "Auto ComfyUI / mflux Sidecar"}
                 </span>
               </div>
             )}
@@ -953,15 +1090,19 @@ export function WorkspaceView() {
               placeholder={
                 isMedia
                   ? `Describe the ${thread.mode} you want to generate locally...`
-                  : thread.mode === "coding"
-                    ? "Ask Scylla to inspect files, refactor code, drop/paste screenshots, or run tests..."
-                    : "Message Scylla locally — paste or drop images for Vision VLMs (Shift+Enter for new line)..."
+                  : isMobileHw
+                    ? companionLive
+                      ? "Message Scylla (Desktop Companion LAN active — auto-falls back to on-device)..."
+                      : "Message Scylla 100% offline on-device — attach photos or hold Mic to speak..."
+                    : thread.mode === "coding"
+                      ? "Ask Scylla to inspect files, refactor code, drop/paste screenshots, or run tests..."
+                      : "Message Scylla locally — paste or drop images for Vision VLMs (Shift+Enter for new line)..."
               }
               className="w-full bg-transparent text-sm outline-none resize-none placeholder:text-zinc-500"
             />
 
             <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 md:gap-2 flex-wrap">
                 {!isMedia && (
                   <>
                     <input
@@ -975,10 +1116,21 @@ export function WorkspaceView() {
                         e.target.value = "";
                       }}
                     />
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files) void ingestImageFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
                     <button
                       onClick={() => imageInputRef.current?.click()}
                       title="Attach image(s) for local Vision VLM (or drag-and-drop / Ctrl+V paste)"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer hover:bg-white/5"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg text-xs border transition cursor-pointer hover:bg-white/5"
                       style={{
                         borderColor:
                           attachments.length > 0 ? "#2A89A0" : "var(--scylla-border)",
@@ -990,12 +1142,43 @@ export function WorkspaceView() {
                     </button>
 
                     <button
-                      onClick={() => void toggleQuickDictation()}
+                      onClick={() => cameraInputRef.current?.click()}
+                      title="Take photo with camera for Vision VLM"
+                      className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs border transition active:scale-95"
+                      style={{
+                        borderColor: "var(--scylla-border)",
+                        color: "var(--scylla-muted)",
+                      }}
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (!isMobileHw) void toggleQuickDictation();
+                      }}
+                      onPointerDown={(e) => {
+                        if (isMobileHw || e.pointerType === "touch") {
+                          void startQuickDictation();
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        if (isMobileHw || e.pointerType === "touch") {
+                          stopQuickDictation();
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        if (dictating) stopQuickDictation();
+                      }}
                       disabled={transcribingMic}
-                      title="Push-to-talk dictation via local Whisper sidecar"
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition cursor-pointer ${
+                      title={
+                        isMobileHw
+                          ? "Hold to talk (on-device offline voice input)"
+                          : "Push-to-talk dictation via local Whisper sidecar"
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg text-xs border transition cursor-pointer select-none ${
                         dictating
-                          ? "bg-rose-500/20 border-rose-500/50 text-rose-300"
+                          ? "bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse"
                           : "hover:bg-white/5"
                       }`}
                       style={
@@ -1014,28 +1197,37 @@ export function WorkspaceView() {
                       ) : (
                         <Mic className="w-3.5 h-3.5" />
                       )}
-                      {dictating ? "Stop Mic" : transcribingMic ? "STT..." : "Voice"}
+                      {dictating
+                        ? isMobileHw
+                          ? "Release"
+                          : "Stop Mic"
+                        : transcribingMic
+                          ? "STT..."
+                          : isMobileHw
+                            ? "Hold Mic"
+                            : "Voice"}
                     </button>
                   </>
                 )}
 
                 <button
                   onClick={toggleThreadUncensored}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                     thread.uncensoredMode
                       ? "bg-[#8162E8]/20 border-[#8162E8]/50 text-[#A688F3]"
                       : "border-white/10 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   <Flame className="w-3.5 h-3.5" />
-                  Uncensored {thread.uncensoredMode ? "ON" : "OFF"}
+                  <span className="hidden sm:inline">Uncensored</span>{" "}
+                  {thread.uncensoredMode ? "ON" : "OFF"}
                 </button>
 
                 {!isMedia && (
                   <button
                     onClick={toggleThreadRag}
                     title="Toggle local SQLite RAG chunk retrieval & context injection for this thread"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 md:py-1 rounded-lg text-xs font-medium border transition cursor-pointer ${
                       ragEnabled && ragSources.length > 0
                         ? "bg-[#0D4A4B]/40 border-[#2A89A0]/50 text-[#2A89A0]"
                         : "border-white/10 text-zinc-400 hover:text-zinc-200"
@@ -1046,7 +1238,8 @@ export function WorkspaceView() {
                   </button>
                 )}
 
-                {isAgentic &&
+                {!isMobileHw &&
+                  isAgentic &&
                   (editingWorkspace ? (
                     <input
                       autoFocus
@@ -1074,7 +1267,7 @@ export function WorkspaceView() {
                     </button>
                   ))}
 
-                {isAgentic && mcpTools.length > 0 && (
+                {!isMobileHw && isAgentic && mcpTools.length > 0 && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-1 rounded-lg bg-[#8162E8]/15 text-[#A688F3] border border-[#8162E8]/30">
                     <Plug className="w-3 h-3" />
                     {mcpTools.length} MCP tools
@@ -1105,7 +1298,7 @@ export function WorkspaceView() {
                   ) : (
                     <Send className="w-3.5 h-3.5" />
                   )}
-                  Run Local
+                  {isMobileHw ? (companionLive ? "Send LAN" : "Run") : "Run Local"}
                 </button>
               )}
             </div>

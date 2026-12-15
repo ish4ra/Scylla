@@ -107,10 +107,7 @@ pub struct ExportedThread {
 }
 
 pub fn default_db_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".scylla")
-        .join("scylla.db")
+    crate::hardware::scylla_data_dir().join("scylla.db")
 }
 
 /// Thread-safe local SQLite store for Scylla conversations, FTS5 full-text search,

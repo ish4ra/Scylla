@@ -1,4 +1,4 @@
-export type GpuVendor = "nvidia" | "amd" | "apple" | "intel" | "unknown";
+export type GpuVendor = "nvidia" | "amd" | "apple" | "intel" | "qualcomm" | "arm" | "unknown";
 export type ComputeBackend = "metal_mlx" | "cuda" | "rocm" | "vulkan" | "cpu";
 export type ModelCategory =
   | "chat"
@@ -39,6 +39,8 @@ export interface HardwareProfile {
   recommended_backend: ComputeBackend;
   free_disk_gb: number;
   models_dir: string;
+  is_mobile?: boolean;
+  android_lmk_budget_gb?: number | null;
 }
 
 export interface EligibilityResult {
@@ -59,6 +61,8 @@ export interface CatalogModel {
   hfRepo: string;
   filename: string;
   downloadUrl: string;
+  mmprojFilename?: string;
+  mmprojDownloadUrl?: string;
   category: ModelCategory;
   secondaryCategories?: ModelCategory[];
   uncensored: boolean;
@@ -71,6 +75,7 @@ export interface CatalogModel {
   comfortVramGb?: number;
   supportsTools: boolean;
   supportsThinking?: boolean;
+  mobileRecommended?: boolean;
   description: string;
   tags: string[];
   source: "curated" | "huggingface";
@@ -458,4 +463,45 @@ export interface ThemeConfig {
   density: DensityMode;
   showInspector: boolean;
   enableGlow: boolean;
+}
+
+export interface NativeMobileEngineStatus {
+  supported: boolean;
+  loaded: boolean;
+  modelPath: string | null;
+  modelName: string | null;
+  mmprojLoaded: boolean;
+  contextSize: number;
+  gpuLayers: number;
+  backend: string;
+  detail: string;
+}
+
+export interface CompanionHostStatus {
+  running: boolean;
+  port: number;
+  bindAddresses: string[];
+  pairingToken: string;
+  pairingUri: string | null;
+  detail: string;
+}
+
+export interface CompanionClientConfig {
+  enabled: boolean;
+  host: string;
+  token: string;
+  autoFallback: boolean;
+}
+
+export interface CompanionRemoteStatus {
+  reachable: boolean;
+  authenticated: boolean;
+  version: string | null;
+  desktopOs: string | null;
+  desktopGpu: string | null;
+  loadedLlmModels: string[];
+  comfyuiOnline: boolean;
+  whisperOnline: boolean;
+  latencyMs: number | null;
+  detail: string;
 }
