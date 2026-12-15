@@ -332,14 +332,17 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           body: |
-            ## Scylla Desktop Installers
+            ## Scylla Desktop & Android Installers
 
-            - **Windows (x64):** Signed NSIS `.exe` installer (per-user, no admin required, supports one-click in-app updates) & `.msi` package (stable).
             - **macOS (Apple Silicon M1/M2/M3/M4):** `.dmg` & signed `.app.tar.gz` for one-click in-app updates (ad-hoc macOS code signing; no paid Apple Developer certificate).
+            - **Windows (x64):** Signed NSIS `.exe` installer (per-user, no admin required, supports one-click in-app updates) & `.msi` package (stable).
+            - **Android (ARM64 / Android 9+):** Signed sideload-ready `Scylla-Android-arm64.apk` (`dev.ish4ra.scylla`, in-process `llama.cpp` + Vision `mmproj` + Desktop Companion LAN offload).
             - **In-App Updater Manifest:** Channel-separated `latest-stable.json` / `latest-beta.json` attached automatically.
 
             > **macOS First-Launch Note (Ad-Hoc Signed):** If macOS Gatekeeper warns that Scylla is from an unidentified developer, drag `Scylla.app` to `/Applications` and run once in Terminal:
             > ```bash
             > xattr -cr /Applications/Scylla.app
             > ```
+
+            > **Android Sideload Note:** Download `Scylla-Android-arm64.apk`, allow installs from unknown sources, install, and download a mobile-first GGUF (`1B–4B`) in **Model Hub → Mobile-First** for 100% offline on-device inference (or pair with Scylla Desktop in **Settings → Desktop Companion**).
           files: dist-artifacts/*

@@ -849,7 +849,7 @@ export function SettingsCustomizerView() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">Release Channel</span>
                 <span className="text-[11px] font-mono text-[#A688F3]">
-                  v{updaterConfig?.currentVersion ?? "0.4.0-beta.1"} ·{" "}
+                  v{updaterConfig?.currentVersion ?? "0.5.0-beta.1"} ·{" "}
                   {updaterConfig?.platformTarget ?? "desktop"}
                 </span>
               </div>

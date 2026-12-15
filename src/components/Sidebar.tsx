@@ -103,7 +103,7 @@ export function Sidebar({ onCloseMobile }: { onCloseMobile?: () => void }) {
                 className="text-[11px] font-mono mt-1 leading-none"
                 style={{ color: "var(--scylla-muted)" }}
               >
-                {isMobileHw ? "Android · on-device" : "v0.4-beta · 100% local"}
+                {isMobileHw ? "v0.5-beta · on-device" : "v0.5-beta · 100% local"}
               </div>
             </div>
           </div>
