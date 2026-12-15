@@ -585,7 +585,7 @@ export function SettingsCustomizerView() {
                 <li>
                   Generate a minisign keypair locally once:{" "}
                   <code className="text-[#A688F3]">
-                    npx tauri signer generate -w ~/.tauri/scylla.key
+                    npx @tauri-apps/cli signer generate -w ~/.tauri/scylla.key
                   </code>
                 </li>
                 <li>
