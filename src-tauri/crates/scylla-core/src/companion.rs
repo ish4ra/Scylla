@@ -1,21 +1,32 @@
 use crate::audio::{AudioTranscriptionRequest, AudioTranscriptionResult};
+#[cfg(not(target_os = "android"))]
+use crate::engine;
 use crate::engine::{
-    self, InferenceRequest, InferenceResponse, StreamChunkEvent, StreamThinkSplitter,
+    InferenceRequest, InferenceResponse, StreamChunkEvent, StreamThinkSplitter,
 };
+#[cfg(not(target_os = "android"))]
 use crate::hardware;
-use crate::sidecars::{self, MediaGenerationRequest, MediaGenerationResult};
+#[cfg(not(target_os = "android"))]
+use crate::sidecars;
+use crate::sidecars::{MediaGenerationRequest, MediaGenerationResult};
+#[cfg(not(target_os = "android"))]
 use crate::updater::APP_VERSION;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(not(target_os = "android"))]
+use std::sync::OnceLock;
 use std::time::Duration;
+#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(not(target_os = "android"))]
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex};
 
 pub const DEFAULT_COMPANION_PORT: u16 = 11445;
+#[cfg(not(target_os = "android"))]
 const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024; // 64 MB (for multimodal images / audio)
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -464,8 +475,14 @@ async fn handle_companion_connection(mut stream: TcpStream, expected_token: &str
 
     match (method, path) {
         ("GET", "/api/v1/companion/status") => {
-            let hw = hardware::scan_hardware();
-            let runtimes = engine::detect_local_runtimes().await;
+            static CACHED_HW: OnceLock<hardware::HardwareProfile> = OnceLock::new();
+            let hw = CACHED_HW.get_or_init(hardware::scan_hardware);
+            let runtimes = tokio::time::timeout(
+                Duration::from_millis(1500),
+                engine::detect_local_runtimes(),
+            )
+            .await
+            .unwrap_or_default();
             let loaded_llm_models: Vec<String> = runtimes
                 .iter()
                 .filter(|r| r.kind == "llm" && r.online)
@@ -640,7 +657,8 @@ pub async fn probe_companion(host: &str, token: &str) -> CompanionRemoteStatus {
 
     let started = std::time::Instant::now();
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(1800))
+        .connect_timeout(Duration::from_millis(1800))
+        .timeout(Duration::from_millis(6000))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 

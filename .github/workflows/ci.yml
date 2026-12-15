@@ -73,12 +73,15 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
-          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${SDK_ROOT}" \
+          set +o pipefail
+          yes 2>/dev/null | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${SDK_ROOT}" \
             "platforms;android-36" \
             "build-tools;35.0.0" \
             "build-tools;36.0.0" \
             "ndk;27.2.12479018" >/dev/null
+          set -o pipefail
           NDK_DIR="${SDK_ROOT}/ndk/27.2.12479018"
+          test -d "${NDK_DIR}"
           echo "NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
