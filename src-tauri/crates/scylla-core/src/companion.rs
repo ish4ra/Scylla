@@ -476,7 +476,17 @@ async fn handle_companion_connection(mut stream: TcpStream, expected_token: &str
     match (method, path) {
         ("GET", "/api/v1/companion/status") => {
             static CACHED_HW: OnceLock<hardware::HardwareProfile> = OnceLock::new();
-            let hw = CACHED_HW.get_or_init(hardware::scan_hardware);
+            let hw_opt = if let Some(hw) = CACHED_HW.get() {
+                Some(hw.clone())
+            } else {
+                let handle = tokio::task::spawn_blocking(|| {
+                    CACHED_HW.get_or_init(hardware::scan_hardware).clone()
+                });
+                tokio::time::timeout(Duration::from_millis(2000), handle)
+                    .await
+                    .ok()
+                    .and_then(|res| res.ok())
+            };
             let runtimes = tokio::time::timeout(
                 Duration::from_millis(1500),
                 engine::detect_local_runtimes(),
@@ -492,17 +502,25 @@ async fn handle_companion_connection(mut stream: TcpStream, expected_token: &str
             let whisper_online = runtimes
                 .iter()
                 .any(|r| r.id == "scylla-whisper" && r.online);
-            let gpu_label = hw
-                .gpus
-                .first()
-                .map(|g| format!("{} ({:.0} GB)", g.name, g.vram_gb))
-                .unwrap_or_else(|| format!("{} ({:.0} GB RAM)", hw.cpu_brand, hw.total_ram_gb));
+            let (desktop_os, gpu_label) = if let Some(hw) = hw_opt {
+                let label = hw
+                    .gpus
+                    .first()
+                    .map(|g| format!("{} ({:.0} GB)", g.name, g.vram_gb))
+                    .unwrap_or_else(|| format!("{} ({:.0} GB RAM)", hw.cpu_brand, hw.total_ram_gb));
+                (format!("{}/{}", hw.os, hw.arch), label)
+            } else {
+                (
+                    format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+                    "Desktop Host (scanning GPU...)".to_string(),
+                )
+            };
 
             let payload = CompanionRemoteStatus {
                 reachable: true,
                 authenticated: true,
                 version: Some(APP_VERSION.to_string()),
-                desktop_os: Some(format!("{}/{}", hw.os, hw.arch)),
+                desktop_os: Some(desktop_os),
                 desktop_gpu: Some(gpu_label),
                 loaded_llm_models,
                 comfyui_online,

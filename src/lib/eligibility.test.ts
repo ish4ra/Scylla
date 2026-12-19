@@ -65,4 +65,18 @@ describe("Scylla Hardware Eligibility Engine", () => {
 
     expect(evaluateEligibility(android12, hermes8b).tier).toBe("shape");
   });
+
+  it("maintains unique curated model IDs/repos and includes 24B-72B uncensored heavyweights", () => {
+    const ids = new Set(CURATED_MODELS.map((m) => m.id));
+    expect(ids.size).toBe(CURATED_MODELS.length);
+    for (const m of CURATED_MODELS) {
+      expect(m.downloadUrl.startsWith("https://huggingface.co/")).toBe(true);
+      expect(m.downloadUrl.endsWith(`/${m.filename}`)).toBe(true);
+    }
+    const heavyUncensored = CURATED_MODELS.filter(
+      (m) => m.uncensored && (m.paramsB ?? 0) >= 24
+    );
+    expect(heavyUncensored.length).toBeGreaterThanOrEqual(10);
+    expect(heavyUncensored.some((m) => (m.paramsB ?? 0) >= 70)).toBe(true);
+  });
 });
