@@ -56,6 +56,7 @@ export function ModelHubView() {
   const [query, setQuery] = useState("");
   const [bestForDevice, setBestForDevice] = useState(true);
   const [mobileOnly, setMobileOnly] = useState(false);
+  const [heavyOnly, setHeavyOnly] = useState(false);
   const [uncensoredOnly, setUncensoredOnly] = useState(false);
   const [tierFilter, setTierFilter] = useState<"all" | "smooth" | "runnable">("all");
   const [category, setCategory] = useState<ModelCategory | "all">("all");
@@ -70,36 +71,49 @@ export function ModelHubView() {
     });
   }, [hfResults]);
 
-  const scoredModels = useMemo(() => {
+  const { scoredModels, hiddenHeavyCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = combinedPool
-      .map((model) => ({
-        model,
-        eligibility: evaluateEligibility(hardware, model),
-      }))
-      .filter(({ model, eligibility }) => {
-        if (uncensoredOnly && !model.uncensored) return false;
-        if (mobileOnly && !model.mobileRecommended && !model.tags.includes("mobile")) return false;
-        if (
-          category !== "all" &&
-          model.category !== category &&
-          !model.secondaryCategories?.includes(category)
-        ) {
-          return false;
-        }
-        if (tierFilter === "smooth" && eligibility.tier !== "smooth") return false;
-        if (tierFilter === "runnable" && eligibility.tier === "too_heavy") return false;
-        if (bestForDevice && eligibility.tier === "too_heavy") return false;
+    const evaluated = combinedPool.map((model) => ({
+      model,
+      eligibility: evaluateEligibility(hardware, model),
+    }));
 
-        if (q) {
-          const hay =
-            `${model.name} ${model.provider} ${model.hfRepo} ${model.description} ${model.tags.join(" ")}`.toLowerCase();
-          return hay.includes(q);
-        }
-        return true;
-      });
+    const baseMatched = evaluated.filter(({ model, eligibility }) => {
+      if (uncensoredOnly && !model.uncensored) return false;
+      if (mobileOnly && !model.mobileRecommended && !model.tags.includes("mobile")) return false;
+      if (heavyOnly && (model.paramsB ?? 0) < 24 && !model.tags.includes("heavyweight")) {
+        return false;
+      }
+      if (
+        category !== "all" &&
+        model.category !== category &&
+        !model.secondaryCategories?.includes(category)
+      ) {
+        return false;
+      }
+      if (tierFilter === "smooth" && eligibility.tier !== "smooth") return false;
+      if (tierFilter === "runnable" && eligibility.tier === "too_heavy") return false;
+
+      if (q) {
+        const hay =
+          `${model.name} ${model.provider} ${model.hfRepo} ${model.description} ${model.tags.join(" ")}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+
+    const hiddenCount = bestForDevice
+      ? baseMatched.filter((x) => x.eligibility.tier === "too_heavy").length
+      : 0;
+
+    const list = bestForDevice
+      ? baseMatched.filter((x) => x.eligibility.tier !== "too_heavy")
+      : [...baseMatched];
 
     list.sort((a, b) => {
+      if (heavyOnly) {
+        return (b.model.paramsB ?? b.model.sizeGb) - (a.model.paramsB ?? a.model.sizeGb);
+      }
       if (bestForDevice) {
         const td = tierRank(a.eligibility.tier) - tierRank(b.eligibility.tier);
         if (td !== 0) return td;
@@ -110,12 +124,13 @@ export function ModelHubView() {
       return Number(b.model.uncensored) - Number(a.model.uncensored);
     });
 
-    return list;
+    return { scoredModels: list, hiddenHeavyCount: hiddenCount };
   }, [
     combinedPool,
     hardware,
     uncensoredOnly,
     mobileOnly,
+    heavyOnly,
     category,
     tierFilter,
     bestForDevice,
@@ -245,9 +260,27 @@ export function ModelHubView() {
           />
           <FilterPill
             active={mobileOnly}
-            onClick={() => setMobileOnly((v) => !v)}
+            onClick={() => {
+              const next = !mobileOnly;
+              setMobileOnly(next);
+              if (next) setHeavyOnly(false);
+            }}
             icon={<Smartphone className="w-3.5 h-3.5 text-[#2A89A0]" />}
             label="Mobile-First"
+          />
+          <FilterPill
+            active={heavyOnly}
+            onClick={() => {
+              const next = !heavyOnly;
+              setHeavyOnly(next);
+              if (next) {
+                setMobileOnly(false);
+                setBestForDevice(false);
+                setTierFilter("all");
+              }
+            }}
+            icon={<Server className="w-3.5 h-3.5 text-[#8162E8]" />}
+            label="Heavyweight (24B–72B)"
           />
           <FilterPill
             active={uncensoredOnly}
@@ -290,6 +323,27 @@ export function ModelHubView() {
             </button>
           ))}
         </div>
+
+        {bestForDevice && hiddenHeavyCount > 0 && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs"
+            style={{
+              backgroundColor: "var(--scylla-surface)",
+              borderColor: "var(--scylla-border)",
+            }}
+          >
+            <span style={{ color: "var(--scylla-muted)" }}>
+              <strong className="text-white/90">+{hiddenHeavyCount} larger models (up to 72B)</strong>{" "}
+              hidden by &ldquo;Best for My Device&rdquo; for your current RAM/VRAM budget.
+            </span>
+            <button
+              onClick={() => setBestForDevice(false)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#8162E8]/40 bg-[#8162E8]/15 text-[#A688F3] hover:bg-[#8162E8]/25 transition cursor-pointer"
+            >
+              Show All Models
+            </button>
+          </div>
+        )}
 
         {hfError && (
           <div className="text-xs text-amber-400 font-mono">
